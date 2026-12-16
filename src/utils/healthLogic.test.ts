@@ -86,13 +86,20 @@ test('sanitizeTelHref and sanitizeSmsHref produce safe dialer/message URIs', () 
 test('buildSosMessage includes patient name, allergies, and medicines', () => {
   const profile: UserProfile = {
     uid: 'u1',
+    firstName: 'Maya',
+    surname: 'Sharma',
     preferredName: 'Maya',
     email: 'maya@example.com',
     age: '34',
+    dob: '1992-05-14',
+    weight: '62 kg',
+    height: '165 cm',
     bloodGroup: 'O+',
+    symptoms: 'Mild cough',
     allergies: 'Penicillin',
     conditions: 'Mild asthma',
     sosNote: 'Call before entering',
+    profileCompleted: true,
   };
   const contact: CareContact = {
     id: 'k1',

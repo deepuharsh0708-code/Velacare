@@ -12,13 +12,20 @@ export const DEMO_UID = 'demo_user_velacare';
 
 export const DEMO_PROFILE: UserProfile = {
   uid: DEMO_UID,
+  firstName: 'Maya',
+  surname: 'Sharma',
   preferredName: 'Maya',
   email: 'maya.demo@velacare.app',
   age: '34',
+  dob: '1992-05-14',
+  weight: '62 kg',
+  height: '165 cm',
   bloodGroup: 'O+',
+  symptoms: 'Mild morning sinus pressure, occasional dry cough',
   allergies: 'Penicillin (mild rash)',
   conditions: 'Seasonal allergic sinusitis, borderline Vitamin D deficiency',
   sosNote: 'Emergency contacts have spare key. Check medicine list before administering antibiotics.',
+  profileCompleted: true,
 };
 
 export function createDemoMedicines(): MedicineItem[] {

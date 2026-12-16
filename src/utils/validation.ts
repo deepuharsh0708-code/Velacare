@@ -10,10 +10,16 @@ import type {
 export const BLUEPRINT_LIMITS = {
   idMax: 128,
   idPattern: /^[a-zA-Z0-9_-]+$/,
+  firstNameMax: 60,
+  surnameMax: 60,
   preferredNameMax: 80,
   emailMax: 160,
   ageMax: 12,
+  dobMax: 20,
+  weightMax: 24,
+  heightMax: 24,
   bloodGroupMax: 12,
+  symptomsMax: 400,
   allergiesMax: 300,
   conditionsMax: 300,
   sosNoteMax: 300,
@@ -46,6 +52,17 @@ export const VALID_TIMING_SLOTS: readonly TimingSlot[] = [
   'Night',
 ];
 
+export const VALID_BLOOD_GROUPS = [
+  'A+',
+  'A-',
+  'B+',
+  'B-',
+  'AB+',
+  'AB-',
+  'O+',
+  'O-',
+] as const;
+
 export const VALID_PRESCRIPTION_STATUSES = [
   'active',
   'monitoring',
@@ -74,26 +91,56 @@ export function isValidDocumentId(id: unknown): id is string {
   );
 }
 
-export function validateUserProfilePayload(input: Partial<UserProfile> & { uid?: unknown; preferredName?: unknown }): { ok: true; data: UserProfile } | { ok: false; error: string } {
+export function validateUserProfilePayload(
+  input: Partial<UserProfile> & { uid?: unknown; preferredName?: unknown; requireOnboardingFields?: boolean },
+): { ok: true; data: UserProfile } | { ok: false; error: string } {
   const uid = clampStr(input.uid, BLUEPRINT_LIMITS.idMax);
-  const preferredName = clampStr(input.preferredName, BLUEPRINT_LIMITS.preferredNameMax);
+  const firstName = clampStr(input.firstName || input.preferredName, BLUEPRINT_LIMITS.firstNameMax);
+  const surname = clampStr(input.surname, BLUEPRINT_LIMITS.surnameMax);
+  const preferredName = clampStr(input.preferredName || firstName, BLUEPRINT_LIMITS.preferredNameMax);
+  const age = clampStr(input.age, BLUEPRINT_LIMITS.ageMax);
+  const dob = clampStr(input.dob, BLUEPRINT_LIMITS.dobMax);
+  const bloodGroup = clampStr(input.bloodGroup, BLUEPRINT_LIMITS.bloodGroupMax);
+
   if (!uid || !isValidDocumentId(uid)) {
     return { ok: false, error: 'Invalid user ID.' };
   }
-  if (!preferredName) {
-    return { ok: false, error: 'Preferred name is required.' };
+  if (!firstName) {
+    return { ok: false, error: 'First name is required.' };
   }
+  if (input.requireOnboardingFields) {
+    if (!surname) {
+      return { ok: false, error: 'Surname is required.' };
+    }
+    if (!age) {
+      return { ok: false, error: 'Age is required.' };
+    }
+    if (!dob) {
+      return { ok: false, error: 'Date of birth is required.' };
+    }
+    if (!bloodGroup) {
+      return { ok: false, error: 'Blood group is required.' };
+    }
+  }
+
   return {
     ok: true,
     data: {
       uid,
-      preferredName,
+      firstName,
+      surname,
+      preferredName: preferredName || firstName,
       email: clampStr(input.email, BLUEPRINT_LIMITS.emailMax),
-      age: clampStr(input.age, BLUEPRINT_LIMITS.ageMax),
-      bloodGroup: clampStr(input.bloodGroup, BLUEPRINT_LIMITS.bloodGroupMax),
+      age,
+      dob,
+      weight: clampStr(input.weight, BLUEPRINT_LIMITS.weightMax),
+      height: clampStr(input.height, BLUEPRINT_LIMITS.heightMax),
+      bloodGroup,
+      symptoms: clampStr(input.symptoms, BLUEPRINT_LIMITS.symptomsMax),
       allergies: clampStr(input.allergies, BLUEPRINT_LIMITS.allergiesMax),
       conditions: clampStr(input.conditions, BLUEPRINT_LIMITS.conditionsMax),
       sosNote: clampStr(input.sosNote, BLUEPRINT_LIMITS.sosNoteMax),
+      profileCompleted: Boolean(input.profileCompleted),
     },
   };
 }

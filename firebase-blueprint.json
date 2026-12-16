@@ -2,13 +2,24 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private user health preferences and greeting profile",
+      "description": "Private user health preferences, identity details, and greeting profile",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
           "description": "Firebase Auth UID",
           "maxLength": 128
+        },
+        "firstName": {
+          "type": "string",
+          "description": "User first name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "surname": {
+          "type": "string",
+          "description": "User surname / family name",
+          "maxLength": 60
         },
         "preferredName": {
           "type": "string",
@@ -26,10 +37,30 @@
           "description": "Patient age",
           "maxLength": 12
         },
+        "dob": {
+          "type": "string",
+          "description": "Date of birth YYYY-MM-DD",
+          "maxLength": 20
+        },
+        "weight": {
+          "type": "string",
+          "description": "Body weight",
+          "maxLength": 24
+        },
+        "height": {
+          "type": "string",
+          "description": "Body height",
+          "maxLength": 24
+        },
         "bloodGroup": {
           "type": "string",
           "description": "Blood group",
           "maxLength": 12
+        },
+        "symptoms": {
+          "type": "string",
+          "description": "Current symptoms or notes",
+          "maxLength": 400
         },
         "allergies": {
           "type": "string",
@@ -46,13 +77,34 @@
           "description": "Custom note included in emergency SOS messages",
           "maxLength": 300
         },
+        "profileCompleted": {
+          "type": "boolean",
+          "description": "Whether mandatory onboarding profile creation is finished"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp of last update"
         }
       },
-      "required": ["uid", "preferredName", "email", "age", "bloodGroup", "allergies", "conditions", "sosNote", "updatedAt"]
+      "required": [
+        "uid",
+        "firstName",
+        "surname",
+        "preferredName",
+        "email",
+        "age",
+        "dob",
+        "weight",
+        "height",
+        "bloodGroup",
+        "symptoms",
+        "allergies",
+        "conditions",
+        "sosNote",
+        "profileCompleted",
+        "updatedAt"
+      ]
     },
     "PrescriptionRecord": {
       "title": "PrescriptionRecord",

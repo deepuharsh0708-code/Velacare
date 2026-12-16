@@ -20,7 +20,11 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null
+        && (
+          request.auth.token.email_verified == true
+          || request.auth.token.phone_number != null
+        );
     }
 
     function isOwner(userId) {
@@ -39,22 +43,33 @@ service cloud.firestore {
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
-          'uid', 'preferredName', 'email', 'age', 'bloodGroup',
-          'allergies', 'conditions', 'sosNote', 'updatedAt'
+          'uid', 'firstName', 'surname', 'preferredName', 'email',
+          'age', 'dob', 'weight', 'height', 'bloodGroup',
+          'symptoms', 'allergies', 'conditions', 'sosNote',
+          'profileCompleted', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'preferredName', 'email', 'age', 'bloodGroup',
-          'allergies', 'conditions', 'sosNote', 'updatedAt'
+          'uid', 'firstName', 'surname', 'preferredName', 'email',
+          'age', 'dob', 'weight', 'height', 'bloodGroup',
+          'symptoms', 'allergies', 'conditions', 'sosNote',
+          'profileCompleted', 'updatedAt'
         ])
         && data.uid == userId
         && isValidString(data.uid, 1, 128)
+        && isValidString(data.firstName, 1, 60)
+        && isValidString(data.surname, 0, 60)
         && isValidString(data.preferredName, 1, 80)
         && isValidString(data.email, 0, 160)
         && isValidString(data.age, 0, 12)
+        && isValidString(data.dob, 0, 20)
+        && isValidString(data.weight, 0, 24)
+        && isValidString(data.height, 0, 24)
         && isValidString(data.bloodGroup, 0, 12)
+        && isValidString(data.symptoms, 0, 400)
         && isValidString(data.allergies, 0, 300)
         && isValidString(data.conditions, 0, 300)
         && isValidString(data.sosNote, 0, 300)
+        && data.profileCompleted is bool
         && data.updatedAt == request.time;
     }
 
@@ -163,8 +178,10 @@ service cloud.firestore {
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'preferredName', 'email', 'age', 'bloodGroup',
-          'allergies', 'conditions', 'sosNote', 'updatedAt'
+          'firstName', 'surname', 'preferredName', 'email',
+          'age', 'dob', 'weight', 'height', 'bloodGroup',
+          'symptoms', 'allergies', 'conditions', 'sosNote',
+          'profileCompleted', 'updatedAt'
         ]);
       allow delete: if false;
 

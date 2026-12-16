@@ -1,9 +1,16 @@
 import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
+  RecaptchaVerifier,
+  createUserWithEmailAndPassword,
   getAuth,
+  reload,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPhoneNumber,
   signInWithPopup,
   signOut,
+  type ConfirmationResult,
   type User,
 } from 'firebase/auth';
 import {
@@ -15,11 +22,11 @@ import {
   getDocs,
   getFirestore,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
@@ -110,6 +117,37 @@ export async function signInWithGoogle(): Promise<User> {
   return result.user;
 }
 
+export async function signUpWithEmailPassword(email: string, password: string): Promise<User> {
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  await sendEmailVerification(cred.user);
+  return cred.user;
+}
+
+export async function signInWithEmailPassword(email: string, password: string): Promise<User> {
+  const cred = await signInWithEmailAndPassword(auth, email, password);
+  return cred.user;
+}
+
+export async function resendVerificationEmail(user: User): Promise<void> {
+  await sendEmailVerification(user);
+}
+
+export async function refreshCurrentUser(): Promise<User | null> {
+  if (!auth.currentUser) return null;
+  await reload(auth.currentUser);
+  return auth.currentUser;
+}
+
+export async function sendPhoneOtp(
+  phoneNumber: string,
+  recaptchaContainerId: string,
+): Promise<ConfirmationResult> {
+  const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
+    size: 'invisible',
+  });
+  return signInWithPhoneNumber(auth, phoneNumber, verifier);
+}
+
 export async function signOutAccount(): Promise<void> {
   await signOut(auth);
 }
@@ -119,29 +157,69 @@ export async function loadOrCreateUserProfile(user: User): Promise<UserProfile> 
   try {
     const snap = await getDoc(doc(db, 'users', user.uid));
     if (snap.exists()) {
-      const data = snap.data() as UserProfile;
-      return {
+      const data = snap.data() as Partial<UserProfile>;
+      const fallbackFirst = (
+        data.firstName ||
+        data.preferredName ||
+        user.displayName?.split(' ')[0] ||
+        user.email?.split('@')[0] ||
+        'Friend'
+      ).slice(0, 60);
+
+      const hydrated: UserProfile = {
         uid: user.uid,
-        preferredName: data.preferredName || user.displayName || 'Friend',
+        firstName: fallbackFirst,
+        surname: data.surname || user.displayName?.split(' ').slice(1).join(' ') || '',
+        preferredName: data.preferredName || fallbackFirst,
         email: data.email || user.email || '',
         age: data.age || '',
+        dob: data.dob || '',
+        weight: data.weight || '',
+        height: data.height || '',
         bloodGroup: data.bloodGroup || '',
+        symptoms: data.symptoms || '',
         allergies: data.allergies || '',
         conditions: data.conditions || '',
         sosNote: data.sosNote || '',
+        profileCompleted: Boolean(
+          data.profileCompleted && fallbackFirst && data.age && data.dob && data.bloodGroup,
+        ),
       };
+
+      // Normalize legacy profile documents seamlessly if new keys were absent
+      if (data.firstName === undefined || data.profileCompleted === undefined) {
+        const validated = validateUserProfilePayload(hydrated);
+        if (validated.ok) {
+          await setDoc(doc(db, 'users', user.uid), {
+            ...validated.data,
+            updatedAt: serverTimestamp(),
+          });
+          return validated.data;
+        }
+      }
+      return hydrated;
     }
 
-    const defaultName = (user.displayName || user.email?.split('@')[0] || 'Friend').slice(0, 80);
+    const parts = (user.displayName || '').trim().split(/\s+/);
+    const defaultFirst = (parts[0] || user.email?.split('@')[0] || 'Friend').slice(0, 60);
+    const defaultSurname = parts.slice(1).join(' ').slice(0, 60);
+
     const validated = validateUserProfilePayload({
       uid: user.uid,
-      preferredName: defaultName,
-      email: user.email || '',
+      firstName: defaultFirst,
+      surname: defaultSurname,
+      preferredName: defaultFirst,
+      email: user.email || user.phoneNumber || '',
       age: '',
+      dob: '',
+      weight: '',
+      height: '',
       bloodGroup: '',
+      symptoms: '',
       allergies: '',
       conditions: '',
       sosNote: 'Please check on me and bring my medicine list.',
+      profileCompleted: false,
     });
     if (!validated.ok) throw new Error(validated.error);
 
@@ -155,12 +233,20 @@ export async function loadOrCreateUserProfile(user: User): Promise<UserProfile> 
   }
 }
 
-export async function saveUserProfile(profile: UserProfile): Promise<UserProfile> {
-  const validated = validateUserProfilePayload(profile);
+export async function saveUserProfile(
+  uid: string,
+  profile: UserProfile,
+  requireOnboardingFields = false,
+): Promise<UserProfile> {
+  const validated = validateUserProfilePayload({
+    ...profile,
+    uid,
+    requireOnboardingFields,
+  });
   if (!validated.ok) throw new Error(validated.error);
-  const path = `users/${validated.data.uid}`;
+  const path = `users/${uid}`;
   try {
-    await setDoc(doc(db, 'users', validated.data.uid), {
+    await setDoc(doc(db, 'users', uid), {
       ...validated.data,
       updatedAt: serverTimestamp(),
     });
@@ -173,15 +259,14 @@ export async function saveUserProfile(profile: UserProfile): Promise<UserProfile
 export async function fetchUserPrescriptions(uid: string): Promise<PrescriptionRecord[]> {
   const path = `users/${uid}/prescriptions`;
   try {
-    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(50));
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(50));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        ...(data as PrescriptionRecord),
+    return snap.docs
+      .map((d) => ({
+        ...(d.data() as PrescriptionRecord),
         createdAt: undefined,
-      };
-    });
+      }))
+      .sort((a, b) => b.recordedDate.localeCompare(a.recordedDate));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -231,12 +316,14 @@ export async function deletePrescriptionFromFirestore(uid: string, prescriptionI
 export async function fetchUserCheckups(uid: string): Promise<CheckupReport[]> {
   const path = `users/${uid}/checkups`;
   try {
-    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(50));
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(50));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
-      ...(d.data() as CheckupReport),
-      createdAt: undefined,
-    }));
+    return snap.docs
+      .map((d) => ({
+        ...(d.data() as CheckupReport),
+        createdAt: undefined,
+      }))
+      .sort((a, b) => a.reportDate.localeCompare(b.reportDate));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -269,7 +356,7 @@ export async function deleteCheckupFromFirestore(uid: string, checkupId: string)
 export async function fetchUserMedicines(uid: string): Promise<MedicineItem[]> {
   const path = `users/${uid}/medicines`;
   try {
-    const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(50));
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(50));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({
       ...(d.data() as MedicineItem),
@@ -324,7 +411,7 @@ export async function deleteMedicineFromFirestore(uid: string, medicineId: strin
 export async function fetchUserCareContacts(uid: string): Promise<CareContact[]> {
   const path = `users/${uid}/careContacts`;
   try {
-    const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(50));
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(50));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({
       ...(d.data() as CareContact),

@@ -4,13 +4,20 @@ export type AppTab = 'overview' | 'scanner' | 'trends' | 'medicines' | 'care' | 
 
 export interface UserProfile {
   uid: string;
+  firstName: string;
+  surname: string;
   preferredName: string;
   email: string;
   age: string;
+  dob: string;
+  weight: string;
+  height: string;
   bloodGroup: string;
+  symptoms: string;
   allergies: string;
   conditions: string;
   sosNote: string;
+  profileCompleted: boolean;
   updatedAt?: string;
 }
 

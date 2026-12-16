@@ -47,6 +47,18 @@ test('rejects dirty dozen adversarial payloads', () => {
   });
   assert.equal(emptyName.ok, false);
 
+  // Missing mandatory onboarding fields (dob, bloodGroup) rejected when requireOnboardingFields is true
+  const incompleteOnboarding = validateUserProfilePayload({
+    uid: 'u1',
+    firstName: 'Aarav',
+    surname: 'Verma',
+    age: '29',
+    dob: '',
+    bloodGroup: '',
+    requireOnboardingFields: true,
+  });
+  assert.equal(incompleteOnboarding.ok, false);
+
   // Array flood clamped safely on PrescriptionRecord
   const flooded = validatePrescriptionPayload({
     id: 'p1',

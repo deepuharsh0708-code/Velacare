@@ -39,8 +39,9 @@ export function exportTrendReportPdf(params: {
 
   addWrapped('VelaCare Longitudinal Checkup & Trend Report', 18, [19, 35, 32], true);
   y += 2;
+  const displayName = [profile.firstName, profile.surname].filter(Boolean).join(' ') || profile.preferredName;
   addWrapped(
-    `Patient: ${profile.preferredName}${profile.age ? `  |  Age: ${profile.age}` : ''}${profile.bloodGroup ? `  |  Blood Group: ${profile.bloodGroup}` : ''}  |  Generated: ${getTodayIsoDate()}`,
+    `Patient: ${displayName}${profile.age ? `  |  Age: ${profile.age}` : ''}${profile.dob ? `  |  DOB: ${profile.dob}` : ''}${profile.bloodGroup ? `  |  Blood: ${profile.bloodGroup}` : ''}${profile.weight ? `  |  Weight: ${profile.weight}` : ''}${profile.height ? `  |  Height: ${profile.height}` : ''}  |  Generated: ${getTodayIsoDate()}`,
     10,
     [78, 97, 93],
   );

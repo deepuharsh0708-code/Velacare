@@ -109,8 +109,9 @@ export const CareTeamView: React.FC<CareTeamViewProps> = ({
   return (
     <div className="space-y-8">
       {/* Header */}
-      <section className="bg-white border border-[#E2E8E5] rounded-2xl p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <section className="bg-white border border-[#DCE5E2] border-t-2 border-t-[#C83E4D] rounded-2xl p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
+          <p className="text-xs font-semibold text-[#C83E4D] mb-1">Direct Dialer &amp; Emergency Alerting</p>
           <h1 className="text-2xl font-semibold text-[#132320]">Care Team &amp; Emergency SOS</h1>
           <p className="text-sm text-[#4E615D] mt-1">
             Save your doctor, caregiver, or family numbers to open your phone dialer directly or dispatch a pre-filled SOS emergency message.
@@ -121,7 +122,7 @@ export const CareTeamView: React.FC<CareTeamViewProps> = ({
           <button
             type="button"
             onClick={() => setSosTarget(contacts[0])}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#B91C1C] text-white text-sm font-medium hover:bg-[#991B1B] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#C83E4D] text-white text-sm font-medium hover:bg-[#A9313F] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <AlertOctagon className="w-4 h-4" />
             Quick SOS to {contacts[0].name}

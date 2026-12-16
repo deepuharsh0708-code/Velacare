@@ -271,9 +271,10 @@ export const PrescriptionScannerView: React.FC<PrescriptionScannerViewProps> = (
   return (
     <div className="space-y-8">
       {/* Capture / Upload Workbench */}
-      <section className="bg-white border border-[#E2E8E5] rounded-2xl p-6 lg:p-8">
+      <section className="bg-white border border-[#DCE5E2] border-t-2 border-t-[#0F766E] rounded-2xl p-6 lg:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-6 border-b border-[#E2E8E5]">
           <div>
+            <p className="text-xs font-semibold text-[#0F766E] mb-1">Camera &amp; Gallery AI Translation</p>
             <h1 className="text-2xl font-semibold text-[#132320]">Prescription Diagnosis Scanner</h1>
             <p className="text-sm text-[#4E615D] mt-1">
               Use your camera or upload from gallery to decode what happened, possible causes, symptom follow-ups, medical guidance, and self-care steps.
@@ -493,14 +494,14 @@ export const PrescriptionScannerView: React.FC<PrescriptionScannerViewProps> = (
               </div>
 
               {/* Possible Causes */}
-              <div>
-                <h3 className="text-sm font-semibold text-[#132320] mb-2.5">
+              <div className="p-4 rounded-xl bg-[#FEF8F2] border border-[#F5DEC2]">
+                <h3 className="text-sm font-semibold text-[#9A4E0B] mb-2.5">
                   What Could Have Caused This
                 </h3>
-                <ul className="space-y-2 text-sm text-[#4E615D]">
+                <ul className="space-y-2 text-sm text-[#5C4530]">
                   {activePrescription.possibleCauses.map((cause) => (
                     <li key={cause} className="flex items-start gap-2.5">
-                      <span className="text-[#0F766E] font-bold">·</span>
+                      <span className="text-[#C26D18] font-bold">·</span>
                       <span>{cause}</span>
                     </li>
                   ))}
@@ -508,12 +509,12 @@ export const PrescriptionScannerView: React.FC<PrescriptionScannerViewProps> = (
               </div>
 
               {/* Medical Terms vs Self Care */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t border-[#E2E8E5] pt-6">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#132320] mb-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                <div className="p-4 rounded-xl bg-[#F1F9F7] border border-[#CBE7E1]">
+                  <h3 className="text-sm font-semibold text-[#0F4C45] mb-2.5">
                     What to Do Medically
                   </h3>
-                  <ul className="space-y-2 text-sm text-[#4E615D]">
+                  <ul className="space-y-2 text-sm text-[#334155]">
                     {activePrescription.medicalGuidance.map((step) => (
                       <li key={step} className="flex items-start gap-2.5">
                         <span className="text-[#0F766E] font-bold">·</span>
@@ -523,11 +524,11 @@ export const PrescriptionScannerView: React.FC<PrescriptionScannerViewProps> = (
                   </ul>
                 </div>
 
-                <div>
-                  <h3 className="text-sm font-semibold text-[#132320] mb-2.5">
+                <div className="p-4 rounded-xl bg-[#F2FBF5] border border-[#CBEAD5]">
+                  <h3 className="text-sm font-semibold text-[#166534] mb-2.5">
                     What to Do From Your Own Side
                   </h3>
-                  <ul className="space-y-2 text-sm text-[#4E615D]">
+                  <ul className="space-y-2 text-sm text-[#334155]">
                     {activePrescription.selfCareGuidance.map((step) => (
                       <li key={step} className="flex items-start gap-2.5">
                         <span className="text-[#15803D] font-bold">·</span>
@@ -582,7 +583,7 @@ export const PrescriptionScannerView: React.FC<PrescriptionScannerViewProps> = (
               {/* Symptom Follow-up Questions */}
               <div className="border-t border-[#E2E8E5] pt-6">
                 <div className="flex items-center gap-2 mb-2">
-                  <MessageSquareHeart className="w-4 h-4 text-[#0F766E]" />
+                  <MessageSquareHeart className="w-4 h-4 text-[#3B5BDB]" />
                   <h3 className="text-sm font-semibold text-[#132320]">
                     Symptom Check Questions
                   </h3>
@@ -590,7 +591,7 @@ export const PrescriptionScannerView: React.FC<PrescriptionScannerViewProps> = (
                 <ul className="space-y-2 text-sm text-[#4E615D] mb-4">
                   {activePrescription.symptomQuestions.map((q, i) => (
                     <li key={q}>
-                      <span className="font-mono text-xs text-[#0F766E] mr-2">0{i + 1}.</span>
+                      <span className="font-mono text-xs font-semibold text-[#3B5BDB] mr-2">0{i + 1}.</span>
                       {q}
                     </li>
                   ))}
@@ -607,7 +608,7 @@ export const PrescriptionScannerView: React.FC<PrescriptionScannerViewProps> = (
                     onChange={(e) => setSymptomAnswers(e.target.value)}
                     maxLength={1000}
                     placeholder="e.g., Mild cheek pressure when bending forward, fever dropped to 99°F, no stomach upset so far."
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30 focus:border-[#0F766E]"
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320] focus:outline-none focus:ring-2 focus:ring-[#3B5BDB]/25 focus:border-[#3B5BDB]"
                   />
                   {refineError && (
                     <p role="alert" className="text-xs text-[#B91C1C]">{refineError}</p>
@@ -615,15 +616,15 @@ export const PrescriptionScannerView: React.FC<PrescriptionScannerViewProps> = (
                   <button
                     type="submit"
                     disabled={refining}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-[#CBD5E1] text-[#132320] text-xs font-medium hover:bg-[#F1F5F4] disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#3B5BDB] text-white text-xs font-medium hover:bg-[#2F4AC4] disabled:opacity-50 cursor-pointer"
                   >
                     {refining ? 'Updating Guidance...' : 'Refine Advice with My Answers'}
                   </button>
                 </form>
 
                 {activePrescription.refinedAdvice && (
-                  <div className="mt-4 p-4 rounded-xl bg-[#F0FDFA] border border-[#CCFBF1]">
-                    <p className="text-xs font-semibold text-[#0F766E] mb-1">
+                  <div className="mt-4 p-4 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE]">
+                    <p className="text-xs font-semibold text-[#2F4AC4] mb-1">
                       Personalized Follow-up Advice
                     </p>
                     <p className="text-sm text-[#132320] whitespace-pre-line leading-relaxed">

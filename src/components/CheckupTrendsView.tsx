@@ -161,8 +161,9 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
   return (
     <div className="space-y-8">
       {/* Header + Primary Actions */}
-      <section className="bg-white border border-[#E2E8E5] rounded-2xl p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <section className="bg-white border border-[#DCE5E2] border-t-2 border-t-[#C26D18] rounded-2xl p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
+          <p className="text-xs font-semibold text-[#C26D18] mb-1">Longitudinal Lab &amp; Prescription Trends</p>
           <h1 className="text-2xl font-semibold text-[#132320]">Checkup History &amp; Report Analysis</h1>
           <p className="text-sm text-[#4E615D] mt-1">
             Add past checkup prescriptions or lab reports up to today, see whether your condition is resolving, check high or low markers, and export a PDF report.
@@ -174,7 +175,7 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
             type="button"
             onClick={handleAnalyzeTrends}
             disabled={analyzingTrends || sortedCheckups.length === 0}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F766E] text-white text-sm font-medium hover:bg-[#115E59] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#C26D18] text-white text-sm font-medium hover:bg-[#A85C12] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
           >
             {analyzingTrends ? (
               <>
@@ -193,7 +194,7 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
             type="button"
             onClick={handleDownloadPdf}
             disabled={!trendAnalysis}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white border border-[#CBD5E1] text-[#132320] text-sm font-medium hover:bg-[#F1F5F4] disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#EEF2FF] border border-[#C7D2FE] text-[#2F4AC4] text-sm font-medium hover:bg-[#E0E7FF] disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             Create PDF Report
@@ -282,10 +283,10 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t border-[#E2E8E5] pt-5">
-            <div>
-              <h3 className="text-sm font-semibold text-[#132320] mb-2">Medical Suggestions</h3>
-              <ul className="space-y-1.5 text-sm text-[#4E615D]">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-[#E2E8E5] pt-5">
+            <div className="p-4 rounded-xl bg-[#F1F9F7] border border-[#CBE7E1]">
+              <h3 className="text-sm font-semibold text-[#0F4C45] mb-2">Medical Suggestions</h3>
+              <ul className="space-y-1.5 text-sm text-[#334155]">
                 {trendAnalysis.medicalSuggestions.map((s) => (
                   <li key={s} className="flex items-start gap-2">
                     <span className="text-[#0F766E] font-bold">·</span>
@@ -294,9 +295,9 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
                 ))}
               </ul>
             </div>
-            <div>
-              <h3 className="text-sm font-semibold text-[#132320] mb-2">Self-Care Suggestions</h3>
-              <ul className="space-y-1.5 text-sm text-[#4E615D]">
+            <div className="p-4 rounded-xl bg-[#F2FBF5] border border-[#CBEAD5]">
+              <h3 className="text-sm font-semibold text-[#166534] mb-2">Self-Care Suggestions</h3>
+              <ul className="space-y-1.5 text-sm text-[#334155]">
                 {trendAnalysis.selfCareSuggestions.map((s) => (
                   <li key={s} className="flex items-start gap-2">
                     <span className="text-[#15803D] font-bold">·</span>
