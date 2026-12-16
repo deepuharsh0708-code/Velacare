@@ -1,0 +1,6 @@
+{
+  "name": "VelaCare",
+  "description": "Personal prescription analysis, checkup trend tracking, daily medicine schedule, and care team SOS companion.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,311 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user health preferences and greeting profile",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128
+        },
+        "preferredName": {
+          "type": "string",
+          "description": "Display name shown in the home greeting",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address",
+          "maxLength": 160
+        },
+        "age": {
+          "type": "string",
+          "description": "Patient age",
+          "maxLength": 12
+        },
+        "bloodGroup": {
+          "type": "string",
+          "description": "Blood group",
+          "maxLength": 12
+        },
+        "allergies": {
+          "type": "string",
+          "description": "Known allergies",
+          "maxLength": 300
+        },
+        "conditions": {
+          "type": "string",
+          "description": "Ongoing health conditions",
+          "maxLength": 300
+        },
+        "sosNote": {
+          "type": "string",
+          "description": "Custom note included in emergency SOS messages",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update"
+        }
+      },
+      "required": ["uid", "preferredName", "email", "age", "bloodGroup", "allergies", "conditions", "sosNote", "updatedAt"]
+    },
+    "PrescriptionRecord": {
+      "title": "PrescriptionRecord",
+      "description": "AI-analyzed prescription diagnosis and interactive symptom guidance",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "recordedDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "conditionName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "diagnosisSummary": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "possibleCauses": {
+          "type": "array",
+          "description": "Up to 8 possible causes"
+        },
+        "medicalGuidance": {
+          "type": "array",
+          "description": "Up to 8 medical next steps"
+        },
+        "selfCareGuidance": {
+          "type": "array",
+          "description": "Up to 8 personal self-care steps"
+        },
+        "symptomQuestions": {
+          "type": "array",
+          "description": "Up to 8 clarifying symptom questions"
+        },
+        "answeredSymptoms": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "refinedAdvice": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "monitoring", "resolved"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "recordedDate",
+        "conditionName",
+        "diagnosisSummary",
+        "possibleCauses",
+        "medicalGuidance",
+        "selfCareGuidance",
+        "symptomQuestions",
+        "answeredSymptoms",
+        "refinedAdvice",
+        "status",
+        "createdAt"
+      ]
+    },
+    "CheckupReport": {
+      "title": "CheckupReport",
+      "description": "Historical checkup prescription or lab report entry for trend comparison",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "reportDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "findingsSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200
+        },
+        "markersText": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "reportDate", "findingsSummary", "markersText", "createdAt"]
+    },
+    "MedicineItem": {
+      "title": "MedicineItem",
+      "description": "Daily medicine schedule item with dosage and taken tick state",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "dosageQuantity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "timingSlot": {
+          "type": "string",
+          "enum": ["Morning", "Afternoon", "Evening", "Night"]
+        },
+        "scheduledTime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "mealInstruction": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "takenToday": {
+          "type": "boolean"
+        },
+        "lastTakenDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "dosageQuantity",
+        "timingSlot",
+        "scheduledTime",
+        "mealInstruction",
+        "notes",
+        "takenToday",
+        "lastTakenDate",
+        "createdAt"
+      ]
+    },
+    "CareContact": {
+      "title": "CareContact",
+      "description": "Saved doctor or family emergency contact for direct dial and SOS alerts",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[+0-9\\s\\-()]{5,32}$"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "isPrimary": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "role", "phone", "notes", "isPrimary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and health preferences"
+    },
+    "/users/{userId}/prescriptions/{prescriptionId}": {
+      "schema": { "$ref": "#/entities/PrescriptionRecord" },
+      "description": "User's saved prescription diagnoses"
+    },
+    "/users/{userId}/checkups/{checkupId}": {
+      "schema": { "$ref": "#/entities/CheckupReport" },
+      "description": "User's historical checkup reports for trend analysis"
+    },
+    "/users/{userId}/medicines/{medicineId}": {
+      "schema": { "$ref": "#/entities/MedicineItem" },
+      "description": "User's medicine schedule and daily tick state"
+    },
+    "/users/{userId}/careContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/CareContact" },
+      "description": "User's care team and emergency SOS contacts"
+    }
+  }
+}

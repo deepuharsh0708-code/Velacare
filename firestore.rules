@@ -1,0 +1,230 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidShortStringList(listVal, maxItems) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 400));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'preferredName', 'email', 'age', 'bloodGroup',
+          'allergies', 'conditions', 'sosNote', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'preferredName', 'email', 'age', 'bloodGroup',
+          'allergies', 'conditions', 'sosNote', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidString(data.uid, 1, 128)
+        && isValidString(data.preferredName, 1, 80)
+        && isValidString(data.email, 0, 160)
+        && isValidString(data.age, 0, 12)
+        && isValidString(data.bloodGroup, 0, 12)
+        && isValidString(data.allergies, 0, 300)
+        && isValidString(data.conditions, 0, 300)
+        && isValidString(data.sosNote, 0, 300)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPrescription(data, userId, docId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'recordedDate', 'conditionName',
+          'diagnosisSummary', 'possibleCauses', 'medicalGuidance',
+          'selfCareGuidance', 'symptomQuestions', 'answeredSymptoms',
+          'refinedAdvice', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'recordedDate', 'conditionName',
+          'diagnosisSummary', 'possibleCauses', 'medicalGuidance',
+          'selfCareGuidance', 'symptomQuestions', 'answeredSymptoms',
+          'refinedAdvice', 'status', 'createdAt'
+        ])
+        && data.id == docId
+        && data.ownerId == userId
+        && isValidId(data.id)
+        && isValidString(data.ownerId, 1, 128)
+        && isValidString(data.title, 1, 140)
+        && isValidString(data.recordedDate, 1, 32)
+        && isValidString(data.conditionName, 1, 160)
+        && isValidString(data.diagnosisSummary, 1, 1200)
+        && isValidShortStringList(data.possibleCauses, 8)
+        && isValidShortStringList(data.medicalGuidance, 8)
+        && isValidShortStringList(data.selfCareGuidance, 8)
+        && isValidShortStringList(data.symptomQuestions, 8)
+        && isValidString(data.answeredSymptoms, 0, 1000)
+        && isValidString(data.refinedAdvice, 0, 1200)
+        && data.status in ['active', 'monitoring', 'resolved']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCheckup(data, userId, docId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'reportDate', 'findingsSummary',
+          'markersText', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'reportDate', 'findingsSummary',
+          'markersText', 'createdAt'
+        ])
+        && data.id == docId
+        && data.ownerId == userId
+        && isValidId(data.id)
+        && isValidString(data.ownerId, 1, 128)
+        && isValidString(data.title, 1, 140)
+        && isValidString(data.reportDate, 1, 32)
+        && isValidString(data.findingsSummary, 1, 1200)
+        && isValidString(data.markersText, 0, 800)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMedicine(data, userId, docId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'dosageQuantity', 'timingSlot',
+          'scheduledTime', 'mealInstruction', 'notes', 'takenToday',
+          'lastTakenDate', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'dosageQuantity', 'timingSlot',
+          'scheduledTime', 'mealInstruction', 'notes', 'takenToday',
+          'lastTakenDate', 'createdAt'
+        ])
+        && data.id == docId
+        && data.ownerId == userId
+        && isValidId(data.id)
+        && isValidString(data.ownerId, 1, 128)
+        && isValidString(data.name, 1, 120)
+        && isValidString(data.dosageQuantity, 1, 80)
+        && data.timingSlot in ['Morning', 'Afternoon', 'Evening', 'Night']
+        && isValidString(data.scheduledTime, 0, 20)
+        && isValidString(data.mealInstruction, 0, 80)
+        && isValidString(data.notes, 0, 300)
+        && data.takenToday is bool
+        && isValidString(data.lastTakenDate, 0, 32)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCareContact(data, userId, docId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'role', 'phone', 'notes', 'isPrimary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'role', 'phone', 'notes', 'isPrimary', 'createdAt'
+        ])
+        && data.id == docId
+        && data.ownerId == userId
+        && isValidId(data.id)
+        && isValidString(data.ownerId, 1, 128)
+        && isValidString(data.name, 1, 100)
+        && isValidString(data.role, 1, 80)
+        && isValidString(data.phone, 5, 32)
+        && data.phone.matches('^[+0-9\\s\\-()]{5,32}$')
+        && isValidString(data.notes, 0, 240)
+        && data.isPrimary is bool
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserProfile(incoming(), userId);
+      allow update: if isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'preferredName', 'email', 'age', 'bloodGroup',
+          'allergies', 'conditions', 'sosNote', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /prescriptions/{prescriptionId} {
+        allow get: if isValidId(userId) && isValidId(prescriptionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(prescriptionId) && isOwner(userId)
+          && isValidPrescription(incoming(), userId, prescriptionId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(prescriptionId) && isOwner(userId)
+          && isValidPrescription(incoming(), userId, prescriptionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['answeredSymptoms', 'refinedAdvice']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          );
+        allow delete: if isValidId(userId) && isValidId(prescriptionId) && isOwner(userId);
+      }
+
+      match /checkups/{checkupId} {
+        allow get: if isValidId(userId) && isValidId(checkupId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(checkupId) && isOwner(userId)
+          && isValidCheckup(incoming(), userId, checkupId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(checkupId) && isOwner(userId);
+      }
+
+      match /medicines/{medicineId} {
+        allow get: if isValidId(userId) && isValidId(medicineId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(medicineId) && isOwner(userId)
+          && isValidMedicine(incoming(), userId, medicineId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(medicineId) && isOwner(userId)
+          && isValidMedicine(incoming(), userId, medicineId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['takenToday', 'lastTakenDate']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'dosageQuantity', 'timingSlot', 'scheduledTime', 'mealInstruction', 'notes'])
+          );
+        allow delete: if isValidId(userId) && isValidId(medicineId) && isOwner(userId);
+      }
+
+      match /careContacts/{contactId} {
+        allow get: if isValidId(userId) && isValidId(contactId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(contactId) && isOwner(userId)
+          && isValidCareContact(incoming(), userId, contactId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(contactId) && isOwner(userId)
+          && isValidCareContact(incoming(), userId, contactId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'phone', 'notes', 'isPrimary']);
+        allow delete: if isValidId(userId) && isValidId(contactId) && isOwner(userId);
+      }
+    }
+  }
+}
