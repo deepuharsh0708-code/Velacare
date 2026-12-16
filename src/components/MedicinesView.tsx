@@ -13,6 +13,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  buildGoogleCalendarEventUrl,
+  downloadMedicineCalendarIcs,
+} from '../lib/googleCalendar';
 import type { MedicineItem, TimingSlot } from '../types/health';
 import {
   computeMedicineProgress,
@@ -29,11 +33,8 @@ interface MedicinesViewProps {
   uid: string;
   appLanguage: AppLanguage;
   medicines: MedicineItem[];
-  isGoogleUser: boolean;
-  calendarConnected: boolean;
-  onConnectCalendar: () => Promise<string | null>;
   onAddMedicine: (item: MedicineItem) => Promise<MedicineItem>;
-  onSyncMedicineToCalendar: (med: MedicineItem) => Promise<void>;
+  onMarkCalendarSaved: (med: MedicineItem, marker: string) => Promise<void>;
   onToggleTaken: (medicineId: string) => Promise<void>;
   onDeleteMedicine: (medicineId: string) => Promise<void>;
 }
@@ -69,11 +70,8 @@ export const MedicinesView: React.FC<MedicinesViewProps> = ({
   uid,
   appLanguage,
   medicines,
-  isGoogleUser,
-  calendarConnected,
-  onConnectCalendar,
   onAddMedicine,
-  onSyncMedicineToCalendar,
+  onMarkCalendarSaved,
   onToggleTaken,
   onDeleteMedicine,
 }) => {
@@ -116,7 +114,7 @@ export const MedicinesView: React.FC<MedicinesViewProps> = ({
 
     const formattedTime = parseTimeStringTo24Hour(time24).time12;
     try {
-      const saved = await onAddMedicine({
+      await onAddMedicine({
         id: makeSafeId('med'),
         ownerId: uid,
         name: name.trim(),
@@ -131,30 +129,41 @@ export const MedicinesView: React.FC<MedicinesViewProps> = ({
       setName('');
       setDosageQuantity('');
       setNotes('');
-
-      if (isGoogleUser) {
-        setPendingCalendarMed(saved);
-      }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not add medicine.');
     }
   };
 
-  const handleConfirmCalendarSync = async () => {
+  const handleConfirmGoogleLink = async () => {
     if (!pendingCalendarMed) return;
     setSyncingCalendar(true);
     setCalendarError(null);
     try {
-      if (!calendarConnected) {
-        await onConnectCalendar();
-      }
-      await onSyncMedicineToCalendar(pendingCalendarMed);
+      await onMarkCalendarSaved(pendingCalendarMed, `gcal_${Date.now()}`);
       setCalendarNotice(
-        `Added "${pendingCalendarMed.name}" at ${pendingCalendarMed.scheduledTime} to Google Calendar with 10-minute and 5-minute reminders.`,
+        `Opened Google Calendar template for "${pendingCalendarMed.name}" at ${pendingCalendarMed.scheduledTime}.`,
       );
       setPendingCalendarMed(null);
     } catch (err) {
-      setCalendarError(err instanceof Error ? err.message : 'Could not add reminder to Google Calendar.');
+      setCalendarError(err instanceof Error ? err.message : 'Could not save calendar reminder.');
+    } finally {
+      setSyncingCalendar(false);
+    }
+  };
+
+  const handleDownloadIcs = async () => {
+    if (!pendingCalendarMed) return;
+    setSyncingCalendar(true);
+    setCalendarError(null);
+    try {
+      downloadMedicineCalendarIcs(pendingCalendarMed);
+      await onMarkCalendarSaved(pendingCalendarMed, `ics_${Date.now()}`);
+      setCalendarNotice(
+        `Downloaded "${pendingCalendarMed.name}" reminder (.ics) with 10-minute and 5-minute alerts.`,
+      );
+      setPendingCalendarMed(null);
+    } catch (err) {
+      setCalendarError(err instanceof Error ? err.message : 'Could not export calendar reminder.');
     } finally {
       setSyncingCalendar(false);
     }
@@ -181,20 +190,6 @@ export const MedicinesView: React.FC<MedicinesViewProps> = ({
         </div>
 
         <div className="relative z-10 flex flex-wrap items-center gap-4 shrink-0">
-          {isGoogleUser && (
-            <button
-              type="button"
-              onClick={() => void onConnectCalendar().catch((err) => setCalendarError(err instanceof Error ? err.message : 'Unable to connect Google Calendar.'))}
-              className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold border cursor-pointer whitespace-nowrap ${
-                calendarConnected
-                  ? 'bg-[#064E3B]/75 border-[#34D399]/40 text-[#A7F3D0]'
-                  : 'bg-white/12 border-white/20 text-[#F0FDFA] hover:bg-white/20'
-              }`}
-            >
-              <CalendarCheck2 className="w-4 h-4" />
-              {calendarConnected ? t.calConnected : t.connectCal}
-            </button>
-          )}
 
           <div className="flex items-center gap-5 bg-[#071821]/80 border border-white/15 rounded-2xl px-4 py-3">
             <div>
@@ -301,7 +296,7 @@ export const MedicinesView: React.FC<MedicinesViewProps> = ({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              {isGoogleUser && !med.calendarEventId && (
+                              {!med.calendarEventId && (
                                 <button
                                   type="button"
                                   onClick={() => setPendingCalendarMed(med)}
@@ -454,13 +449,11 @@ export const MedicinesView: React.FC<MedicinesViewProps> = ({
               <Plus className="w-4 h-4" />
               {t.saveMedBtn}
             </button>
-
-            {isGoogleUser && <p className="text-[11px] text-[#9CD3CB]">{t.calPromptNote}</p>}
           </form>
         </section>
       </div>
 
-      {/* Explicit Confirmation Modal Before Creating Google Calendar Event */}
+      {/* Explicit Confirmation Modal Before Adding Calendar Reminder */}
       {pendingCalendarMed && (
         <div
           role="dialog"
@@ -492,7 +485,7 @@ export const MedicinesView: React.FC<MedicinesViewProps> = ({
               {t.calModalDescAfter}
             </p>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => setPendingCalendarMed(null)}
@@ -503,21 +496,26 @@ export const MedicinesView: React.FC<MedicinesViewProps> = ({
               <button
                 type="button"
                 disabled={syncingCalendar}
-                onClick={() => void handleConfirmCalendarSync()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#4F46E5] text-white text-xs font-semibold hover:bg-[#6366F1] disabled:opacity-60 cursor-pointer"
+                onClick={() => void handleDownloadIcs()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/12 border border-white/20 text-xs font-semibold text-[#5EEAD4] hover:bg-white/20 disabled:opacity-60 cursor-pointer"
               >
                 {syncingCalendar ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    {t.addingToCal}
-                  </>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <>
-                    <CalendarPlus className="w-3.5 h-3.5" />
-                    {t.confirmAddAlert}
-                  </>
+                  <CalendarCheck2 className="w-3.5 h-3.5" />
                 )}
+                {t.downloadIcsBtn}
               </button>
+              <a
+                href={buildGoogleCalendarEventUrl(pendingCalendarMed)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => void handleConfirmGoogleLink()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#4F46E5] text-white text-xs font-semibold hover:bg-[#6366F1]"
+              >
+                <CalendarPlus className="w-3.5 h-3.5" />
+                {t.confirmAddAlert}
+              </a>
             </div>
           </div>
         </div>

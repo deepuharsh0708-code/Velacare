@@ -1,19 +1,24 @@
 import type { MedicineItem } from '../types/health';
 import { parseTimeStringTo24Hour } from '../utils/healthLogic';
 
-const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
-
-export class CalendarAuthExpiredError extends Error {
-  constructor(message = 'Your Google Calendar session expired. Tap Connect Google Calendar to continue.') {
-    super(message);
-    this.name = 'CalendarAuthExpiredError';
-  }
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
 }
 
-export async function createDailyMedicineCalendarEvent(
-  accessToken: string,
-  medicine: Pick<MedicineItem, 'name' | 'dosageQuantity' | 'scheduledTime' | 'mealInstruction' | 'notes'>,
-): Promise<{ eventId: string; htmlLink?: string }> {
+function formatUtcCompact(date: Date): string {
+  return (
+    `${date.getUTCFullYear()}` +
+    `${pad2(date.getUTCMonth() + 1)}` +
+    `${pad2(date.getUTCDate())}T` +
+    `${pad2(date.getUTCHours())}` +
+    `${pad2(date.getUTCMinutes())}` +
+    `${pad2(date.getUTCSeconds())}Z`
+  );
+}
+
+function computeNextReminderWindow(
+  medicine: Pick<MedicineItem, 'scheduledTime'>,
+): { start: Date; end: Date } {
   const parsed = parseTimeStringTo24Hour(medicine.scheduledTime || '08:30 AM');
   const now = new Date();
   const start = new Date(
@@ -29,57 +34,101 @@ export async function createDailyMedicineCalendarEvent(
     start.setDate(start.getDate() + 1);
   }
   const end = new Date(start.getTime() + 15 * 60_000);
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  return { start, end };
+}
 
+function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+/**
+ * Opens Google Calendar's official pre-filled event page for any user
+ * without requiring restricted Google Workspace OAuth testing approval.
+ */
+export function buildGoogleCalendarEventUrl(
+  medicine: Pick<MedicineItem, 'name' | 'dosageQuantity' | 'scheduledTime' | 'mealInstruction' | 'notes'>,
+): string {
+  const { start, end } = computeNextReminderWindow(medicine);
+  const title = `Take ${medicine.name} (${medicine.dosageQuantity})`;
+  const details = [
+    medicine.mealInstruction ? `When to take: ${medicine.mealInstruction}` : '',
+    medicine.notes ? `Notes: ${medicine.notes}` : '',
+    'Daily medicine reminder from VelaCare.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+    dates: `${formatUtcCompact(start)}/${formatUtcCompact(end)}`,
+    recur: 'RRULE:FREQ=DAILY;COUNT=60',
+    details,
+  });
+
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+export function buildMedicineCalendarIcs(
+  medicine: Pick<MedicineItem, 'id' | 'name' | 'dosageQuantity' | 'scheduledTime' | 'mealInstruction' | 'notes'>,
+): string {
+  const { start, end } = computeNextReminderWindow(medicine);
   const summary = `Take ${medicine.name} (${medicine.dosageQuantity})`;
-  const descriptionParts = [
+  const description = [
     medicine.mealInstruction ? `When to take: ${medicine.mealInstruction}` : '',
     medicine.notes ? `Notes: ${medicine.notes}` : '',
     'Scheduled via VelaCare with 10-minute and 5-minute reminders.',
-  ].filter(Boolean);
+  ]
+    .filter(Boolean)
+    .join('\n');
 
-  const response = await fetch(`${CALENDAR_API_BASE}/calendars/primary/events`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      summary,
-      description: descriptionParts.join('\n'),
-      start: {
-        dateTime: start.toISOString(),
-        timeZone,
-      },
-      end: {
-        dateTime: end.toISOString(),
-        timeZone,
-      },
-      recurrence: ['RRULE:FREQ=DAILY;COUNT=60'],
-      reminders: {
-        useDefault: false,
-        overrides: [
-          { method: 'popup', minutes: 10 },
-          { method: 'popup', minutes: 5 },
-        ],
-      },
-    }),
-  });
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//VelaCare//Medicine Schedule//EN',
+    'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT',
+    `UID:${escapeIcsText(medicine.id)}@velacare`,
+    `DTSTAMP:${formatUtcCompact(new Date())}`,
+    `DTSTART:${formatUtcCompact(start)}`,
+    `DTEND:${formatUtcCompact(end)}`,
+    'RRULE:FREQ=DAILY;COUNT=60',
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `DESCRIPTION:${escapeIcsText(description)}`,
+    'BEGIN:VALARM',
+    'TRIGGER:-PT10M',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${escapeIcsText(summary)}`,
+    'END:VALARM',
+    'BEGIN:VALARM',
+    'TRIGGER:-PT5M',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${escapeIcsText(summary)}`,
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
 
-  if (response.status === 401 || response.status === 403) {
-    throw new CalendarAuthExpiredError();
-  }
-
-  if (!response.ok) {
-    const errPayload = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
-    throw new Error(
-      errPayload.error?.message || `Google Calendar returned status ${response.status}.`,
-    );
-  }
-
-  const created = (await response.json()) as { id: string; htmlLink?: string };
-  return {
-    eventId: created.id,
-    htmlLink: created.htmlLink,
-  };
+export function downloadMedicineCalendarIcs(
+  medicine: Pick<MedicineItem, 'id' | 'name' | 'dosageQuantity' | 'scheduledTime' | 'mealInstruction' | 'notes'>,
+): void {
+  const ics = buildMedicineCalendarIcs(medicine);
+  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const safeName = medicine.name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '') || 'medicine';
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `velacare-${safeName}.ics`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

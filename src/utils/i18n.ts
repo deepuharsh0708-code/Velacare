@@ -303,6 +303,7 @@ export interface SiteStrings {
     calModalDescAfter: string;
     notNow: string;
     addingToCal: string;
+    downloadIcsBtn: string;
     confirmAddAlert: string;
   };
   care: {
@@ -430,7 +431,7 @@ export const SITE_STRINGS: Record<AppLanguage, SiteStrings> = {
       signUpFootnote: 'Your password stays safely protected. Next, fill in your personal Health ID.',
       signInFootnote: 'Sign in with your email or login ID to open your saved health space.',
       googleSignUpText:
-        'Sign in with Google, then add your Name, Age, Date of Birth, Blood Group, Weight, and Height. You can also turn on Google Calendar medicine alerts.',
+        'Sign in with Google, then add your Name, Age, Date of Birth, Blood Group, Weight, and Height.',
       googleSignInText:
         'Sign in with your Google account to open your saved prescriptions, medicines, chats, and care team.',
       connectingGoogle: 'Connecting Google Account...',
@@ -690,8 +691,9 @@ export const SITE_STRINGS: Record<AppLanguage, SiteStrings> = {
       calModalDescBefore: 'This will create a daily repeating event on your primary Google Calendar at',
       calModalDescAfter: 'with 10-minute and 5-minute before alerts.',
       notNow: 'Not Now',
-      addingToCal: 'Adding to Calendar...',
-      confirmAddAlert: 'Confirm & Add Alert',
+      addingToCal: 'Preparing Reminder...',
+      downloadIcsBtn: 'Download (.ics)',
+      confirmAddAlert: 'Open Google Calendar',
     },
     care: {
       eyebrow: 'One-Tap Call & Emergency Message',
@@ -819,7 +821,7 @@ export const SITE_STRINGS: Record<AppLanguage, SiteStrings> = {
       signUpFootnote: 'आपका पासवर्ड सुरक्षित रहता है। अगले पेज पर अपनी हेल्थ आईडी भरें।',
       signInFootnote: 'अपने सेव किए गए रिपोर्ट और दवाइयाँ खोलने के लिए साइन इन करें।',
       googleSignUpText:
-        'Google से साइन इन करें, फिर अपना नाम, उम्र, जन्मतिथि, ब्लड ग्रुप, वज़न और लंबाई भरें। आप Google Calendar अलर्ट भी चालू कर सकते हैं।',
+        'Google से साइन इन करें, फिर अपना नाम, उम्र, जन्मतिथि, ब्लड ग्रुप, वज़न और लंबाई भरें।',
       googleSignInText:
         'अपने प्रिस्क्रिप्शन, दवाइयाँ, चैट और केयर टीम खोलने के लिए Google से साइन इन करें।',
       connectingGoogle: 'Google अकाउंट जुड़ रहा है...',
@@ -1077,8 +1079,9 @@ export const SITE_STRINGS: Record<AppLanguage, SiteStrings> = {
       calModalDescBefore: 'यह आपके Google Calendar पर रोज़ सुबह/निर्धारित समय पर इवेंट बनाएगा:',
       calModalDescAfter: 'जिसमें 10 मिनट और 5 मिनट पहले के रिमाइंडर होंगे।',
       notNow: 'अभी नहीं',
-      addingToCal: 'कैलेंडर में जुड़ रहा है...',
-      confirmAddAlert: 'पुष्टि करें और अलर्ट जोड़ें',
+      addingToCal: 'रिमाइंडर तैयार हो रहा है...',
+      downloadIcsBtn: 'फ़ाइल डाउनलोड (.ics)',
+      confirmAddAlert: 'Google Calendar खोलें',
     },
     care: {
       eyebrow: 'एक टैप कॉल और इमरजेंसी संदेश',

@@ -1,9 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
-  createUserWithEmailAndPassword,
   getAuth,
-  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   type User,
@@ -46,17 +44,7 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
-googleProvider.addScope('https://www.googleapis.com/auth/calendar.events');
-
-let inMemoryCalendarAccessToken: string | null = null;
-
-export function getCalendarAccessToken(): string | null {
-  return inMemoryCalendarAccessToken;
-}
-
-export function clearCalendarAccessToken(): void {
-  inMemoryCalendarAccessToken = null;
-}
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -123,40 +111,10 @@ void testConnection();
 
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (credential?.accessToken) {
-    inMemoryCalendarAccessToken = credential.accessToken;
-  }
   return result.user;
 }
 
-export async function connectGoogleCalendar(): Promise<string> {
-  const calendarProvider = new GoogleAuthProvider();
-  calendarProvider.addScope('https://www.googleapis.com/auth/calendar.events');
-  if (auth.currentUser?.email) {
-    calendarProvider.setCustomParameters({ login_hint: auth.currentUser.email });
-  }
-  const result = await signInWithPopup(auth, calendarProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw new Error('Google Calendar permission was not granted. Please allow Calendar access in the popup.');
-  }
-  inMemoryCalendarAccessToken = credential.accessToken;
-  return credential.accessToken;
-}
-
-export async function signUpWithEmailPassword(email: string, password: string): Promise<User> {
-  const cred = await createUserWithEmailAndPassword(auth, email, password);
-  return cred.user;
-}
-
-export async function signInWithEmailPassword(email: string, password: string): Promise<User> {
-  const cred = await signInWithEmailAndPassword(auth, email, password);
-  return cred.user;
-}
-
 export async function signOutAccount(): Promise<void> {
-  inMemoryCalendarAccessToken = null;
   await signOut(auth);
 }
 

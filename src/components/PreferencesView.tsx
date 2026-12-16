@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarCheck2, CheckCircle2, Globe, KeyRound, LogOut, Save, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Globe, KeyRound, LogOut, Save, ShieldCheck } from 'lucide-react';
 import type { UserProfile } from '../types/health';
 import { VALID_BLOOD_GROUPS } from '../utils/validation';
 import { changePasswordApi } from '../lib/passwordAuth';
@@ -11,9 +11,6 @@ interface PreferencesViewProps {
   profile: UserProfile;
   isDemoMode: boolean;
   isPasswordAccount: boolean;
-  isGoogleUser: boolean;
-  calendarConnected: boolean;
-  onConnectCalendar: () => Promise<string | null>;
   onSaveProfile: (updated: UserProfile) => Promise<void>;
   onSignOut: () => Promise<void>;
   onUpgradeToGoogleSignIn: () => Promise<void>;
@@ -25,9 +22,6 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
   profile,
   isDemoMode,
   isPasswordAccount,
-  isGoogleUser,
-  calendarConnected,
-  onConnectCalendar,
   onSaveProfile,
   onSignOut,
   onUpgradeToGoogleSignIn,
@@ -57,7 +51,6 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
   const [pwdSaving, setPwdSaving] = useState(false);
   const [pwdSuccess, setPwdSuccess] = useState<string | null>(null);
   const [pwdError, setPwdError] = useState<string | null>(null);
-  const [calendarMsg, setCalendarMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setFirstName(profile.firstName || profile.preferredName || '');
@@ -199,34 +192,6 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
           </button>
         </div>
       </section>
-
-      {isGoogleUser && (
-        <section className="glass-panel rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-[#F0FDFA]">{t.calTitle}</h2>
-            <p className="text-xs text-[#9CD3CB] mt-1">
-              {calendarConnected ? t.calConnectedSub : t.calDisconnectedSub}
-            </p>
-            {calendarMsg && <p className="text-xs text-[#5EEAD4] mt-1">{calendarMsg}</p>}
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              void onConnectCalendar()
-                .then(() => setCalendarMsg('Google Calendar connected for this session.'))
-                .catch((err) => setCalendarMsg(err instanceof Error ? err.message : 'Unable to connect Google Calendar.'))
-            }
-            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 border ${
-              calendarConnected
-                ? 'bg-[#064E3B]/75 border-[#34D399]/40 text-[#A7F3D0]'
-                : 'bg-[#4F46E5] border-[#818CF8]/40 text-white hover:bg-[#6366F1]'
-            }`}
-          >
-            <CalendarCheck2 className="w-4 h-4" />
-            {calendarConnected ? t.calConnectedBtn : t.calConnectBtn}
-          </button>
-        </section>
-      )}
 
       <section className="glass-panel rounded-3xl p-6 lg:p-7">
         <form onSubmit={handleSubmit} className="space-y-5">

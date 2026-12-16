@@ -33,7 +33,6 @@ import {
 } from './data/demoSeed';
 import {
   auth,
-  connectGoogleCalendar,
   deleteCareContactFromFirestore,
   deleteChatThreadFromFirestore,
   deleteCheckupFromFirestore,
@@ -44,7 +43,6 @@ import {
   fetchUserCheckups,
   fetchUserMedicines,
   fetchUserPrescriptions,
-  getCalendarAccessToken,
   loadOrCreateUserProfile,
   saveCareContactToFirestore,
   saveChatThreadToFirestore,
@@ -58,10 +56,6 @@ import {
   updateMedicineCalendarEventInFirestore,
   updatePrescriptionRefinementInFirestore,
 } from './lib/firebase';
-import {
-  CalendarAuthExpiredError,
-  createDailyMedicineCalendarEvent,
-} from './lib/googleCalendar';
 import {
   deletePasswordCareContact,
   deletePasswordChatThread,
@@ -267,7 +261,6 @@ function WorkspaceApp() {
 
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [dataLoading, setDataLoading] = useState(false);
-  const [calendarConnected, setCalendarConnected] = useState(false);
 
   const [profile, setProfile] = useState<UserProfile>(DEMO_PROFILE);
   const [prescriptions, setPrescriptions] = useState<PrescriptionRecord[]>([]);
@@ -301,7 +294,6 @@ function WorkspaceApp() {
     (uid: string, email: string, workspace: ServerWorkspaceData) => {
       setServerUser({ uid, email });
       setIsDemoMode(false);
-      setCalendarConnected(false);
       setAuthError(null);
       setProfile(workspace.profile);
       setPrescriptions(workspace.prescriptions);
@@ -320,7 +312,6 @@ function WorkspaceApp() {
     async (user: User) => {
       setDataLoading(true);
       setAuthError(null);
-      setCalendarConnected(Boolean(getCalendarAccessToken()));
       try {
         const prof = await loadOrCreateUserProfile(user);
         setProfile(prof);
@@ -382,7 +373,6 @@ function WorkspaceApp() {
         await hydrateFirebaseUser(user);
       } else if (hasHadFirebaseUser.current) {
         hasHadFirebaseUser.current = false;
-        setCalendarConnected(false);
         setPrescriptions([]);
         setCheckups([]);
         setMedicines([]);
@@ -431,7 +421,6 @@ function WorkspaceApp() {
     setWorkspaceNotice(null);
     try {
       await signInWithGoogle();
-      setCalendarConnected(Boolean(getCalendarAccessToken()));
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Google Sign-In was cancelled or blocked.');
     } finally {
@@ -454,12 +443,8 @@ function WorkspaceApp() {
         : await signInWithPasswordApi(trimmedLogin, password);
 
     applyServerWorkspace(res.uid, res.email, res.workspace);
-    if (mode === 'signup') {
-      if (res.welcomeEmailSent) {
-        setWorkspaceNotice(`Welcome email sent to ${res.email}.`);
-      } else if (res.welcomeEmailNote) {
-        setWorkspaceNotice(res.welcomeEmailNote);
-      }
+    if (mode === 'signup' && res.welcomeEmailSent) {
+      setWorkspaceNotice(`Welcome email sent to ${res.email}.`);
     }
   };
 
@@ -481,7 +466,6 @@ function WorkspaceApp() {
     resetVcDraftSession();
     setTrendAnalysis(demo.trendAnalysis);
     setIsDemoMode(true);
-    setCalendarConnected(false);
     setActiveTab('home');
   };
 
@@ -501,16 +485,12 @@ function WorkspaceApp() {
       setTrendAnalysis(null);
     }
     setIsDemoMode(false);
-    setCalendarConnected(false);
     setAuthError(null);
     setWorkspaceNotice(null);
     setActiveTab('home');
   };
 
   const currentUid = firebaseUser?.uid ?? serverUser?.uid ?? DEMO_UID;
-  const isGoogleUser = Boolean(
-    firebaseUser?.providerData.some((p) => p.providerId === 'google.com'),
-  );
   const isPasswordAccount = Boolean(serverUser);
 
   const handleCompleteOnboarding = async (completed: UserProfile) => {
@@ -718,40 +698,15 @@ function WorkspaceApp() {
     persistDemoIfActive({ medicines: next });
   };
 
-  const handleConnectCalendar = async (): Promise<string | null> => {
-    if (!firebaseUser || !isGoogleUser) {
-      throw new Error('Sign in with Google to connect Google Calendar reminders.');
+  const handleMarkMedicineCalendarSaved = async (med: MedicineItem, marker: string): Promise<void> => {
+    if (firebaseUser) {
+      await updateMedicineCalendarEventInFirestore(firebaseUser.uid, med.id, marker);
+    } else if (serverUser) {
+      await updatePasswordMedicineCalendar(med.id, marker);
     }
-    const token = await connectGoogleCalendar();
-    setCalendarConnected(Boolean(token));
-    return token;
-  };
-
-  const handleSyncMedicineToCalendar = async (med: MedicineItem): Promise<void> => {
-    if (!firebaseUser || !isGoogleUser) {
-      throw new Error('Sign in with Google to schedule Google Calendar reminders.');
-    }
-    let token = getCalendarAccessToken();
-    if (!token) {
-      token = await connectGoogleCalendar();
-      setCalendarConnected(Boolean(token));
-    }
-
-    try {
-      const created = await createDailyMedicineCalendarEvent(token, med);
-      await updateMedicineCalendarEventInFirestore(firebaseUser.uid, med.id, created.eventId);
-      setMedicines((prev) =>
-        prev.map((m) => (m.id === med.id ? { ...m, calendarEventId: created.eventId } : m)),
-      );
-    } catch (err) {
-      if (err instanceof CalendarAuthExpiredError) {
-        setCalendarConnected(false);
-      }
-      if (serverUser) {
-        await updatePasswordMedicineCalendar(med.id, '').catch(() => undefined);
-      }
-      throw err;
-    }
+    const next = medicines.map((m) => (m.id === med.id ? { ...m, calendarEventId: marker } : m));
+    setMedicines(next);
+    persistDemoIfActive({ medicines: next });
   };
 
   const handleAddContact = async (contact: CareContact) => {
@@ -1139,11 +1094,8 @@ function WorkspaceApp() {
             uid={currentUid}
             appLanguage={appLanguage}
             medicines={medicines}
-            isGoogleUser={isGoogleUser}
-            calendarConnected={calendarConnected}
-            onConnectCalendar={handleConnectCalendar}
             onAddMedicine={handleAddMedicine}
-            onSyncMedicineToCalendar={handleSyncMedicineToCalendar}
+            onMarkCalendarSaved={handleMarkMedicineCalendarSaved}
             onToggleTaken={handleToggleMedicine}
             onDeleteMedicine={handleDeleteMedicine}
           />
@@ -1167,9 +1119,6 @@ function WorkspaceApp() {
             profile={profile}
             isDemoMode={isDemoMode && !isAuthenticated}
             isPasswordAccount={isPasswordAccount}
-            isGoogleUser={isGoogleUser}
-            calendarConnected={calendarConnected}
-            onConnectCalendar={handleConnectCalendar}
             onSaveProfile={handleSaveProfile}
             onSignOut={handleSignOut}
             onUpgradeToGoogleSignIn={handleGoogleSignIn}
