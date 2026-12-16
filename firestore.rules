@@ -20,11 +20,7 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null
-        && (
-          request.auth.token.email_verified == true
-          || request.auth.token.phone_number != null
-        );
+      return request.auth != null && request.auth.uid != null;
     }
 
     function isOwner(userId) {

@@ -1,16 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
-  RecaptchaVerifier,
   createUserWithEmailAndPassword,
   getAuth,
-  reload,
-  sendEmailVerification,
   signInWithEmailAndPassword,
-  signInWithPhoneNumber,
   signInWithPopup,
   signOut,
-  type ConfirmationResult,
   type User,
 } from 'firebase/auth';
 import {
@@ -119,33 +114,12 @@ export async function signInWithGoogle(): Promise<User> {
 
 export async function signUpWithEmailPassword(email: string, password: string): Promise<User> {
   const cred = await createUserWithEmailAndPassword(auth, email, password);
-  await sendEmailVerification(cred.user);
   return cred.user;
 }
 
 export async function signInWithEmailPassword(email: string, password: string): Promise<User> {
   const cred = await signInWithEmailAndPassword(auth, email, password);
   return cred.user;
-}
-
-export async function resendVerificationEmail(user: User): Promise<void> {
-  await sendEmailVerification(user);
-}
-
-export async function refreshCurrentUser(): Promise<User | null> {
-  if (!auth.currentUser) return null;
-  await reload(auth.currentUser);
-  return auth.currentUser;
-}
-
-export async function sendPhoneOtp(
-  phoneNumber: string,
-  recaptchaContainerId: string,
-): Promise<ConfirmationResult> {
-  const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
-    size: 'invisible',
-  });
-  return signInWithPhoneNumber(auth, phoneNumber, verifier);
 }
 
 export async function signOutAccount(): Promise<void> {

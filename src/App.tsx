@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Camera,
@@ -37,21 +37,34 @@ import {
   fetchUserMedicines,
   fetchUserPrescriptions,
   loadOrCreateUserProfile,
-  refreshCurrentUser,
-  resendVerificationEmail,
   saveCareContactToFirestore,
   saveCheckupToFirestore,
   saveMedicineToFirestore,
   savePrescriptionToFirestore,
   saveUserProfile,
-  sendPhoneOtp,
-  signInWithEmailPassword,
   signInWithGoogle,
   signOutAccount,
-  signUpWithEmailPassword,
   toggleMedicineTakenInFirestore,
   updatePrescriptionRefinementInFirestore,
 } from './lib/firebase';
+import {
+  deletePasswordCareContact,
+  deletePasswordCheckup,
+  deletePasswordMedicine,
+  deletePasswordPrescription,
+  fetchPasswordSession,
+  refinePasswordPrescription,
+  savePasswordCareContact,
+  savePasswordCheckup,
+  savePasswordMedicine,
+  savePasswordPrescription,
+  savePasswordProfile,
+  signInWithPasswordApi,
+  signOutPasswordApi,
+  signUpWithPasswordApi,
+  togglePasswordMedicine,
+  type ServerWorkspaceData,
+} from './lib/passwordAuth';
 import type {
   AppTab,
   CareContact,
@@ -75,8 +88,9 @@ interface DemoWorkspaceState {
   trendAnalysis: TrendAnalysisResult | null;
 }
 
-function isUserVerified(user: User | null): user is User {
-  return Boolean(user && (user.emailVerified || user.phoneNumber));
+interface ServerUser {
+  uid: string;
+  email: string;
 }
 
 function createFreshOnboardingDemoWorkspace(): DemoWorkspaceState {
@@ -145,8 +159,11 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
 ];
 
 function WorkspaceApp() {
-  const [authReady, setAuthReady] = useState(false);
+  const [firebaseInitDone, setFirebaseInitDone] = useState(false);
+  const [serverSessionInitDone, setServerSessionInitDone] = useState(false);
+
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [serverUser, setServerUser] = useState<ServerUser | null>(null);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -154,6 +171,7 @@ function WorkspaceApp() {
     }
     return false;
   });
+
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -167,7 +185,22 @@ function WorkspaceApp() {
   const [contacts, setContacts] = useState<CareContact[]>([]);
   const [trendAnalysis, setTrendAnalysis] = useState<TrendAnalysisResult | null>(null);
 
-  const hydrateSignedInUser = useCallback(async (user: User) => {
+  const hasHadFirebaseUser = useRef(false);
+
+  const applyServerWorkspace = useCallback((uid: string, email: string, workspace: ServerWorkspaceData) => {
+    setServerUser({ uid, email });
+    setIsDemoMode(false);
+    setAuthError(null);
+    setProfile(workspace.profile);
+    setPrescriptions(workspace.prescriptions);
+    setCheckups(workspace.checkups);
+    setMedicines(workspace.medicines);
+    setContacts(workspace.careContacts);
+    setTrendAnalysis(null);
+    setActiveTab('overview');
+  }, []);
+
+  const hydrateFirebaseUser = useCallback(async (user: User) => {
     setDataLoading(true);
     setAuthError(null);
     try {
@@ -196,30 +229,51 @@ function WorkspaceApp() {
     }
   }, []);
 
-  const hasHadFirebaseUser = useState(() => ({ active: false }))[0];
+  useEffect(() => {
+    let active = true;
+    fetchPasswordSession()
+      .then((session) => {
+        if (!active) return;
+        if (session.authenticated && session.uid && session.workspace) {
+          applyServerWorkspace(session.uid, session.email || session.workspace.profile.email, session.workspace);
+        }
+      })
+      .catch(() => {
+        // ignore network check failures during startup
+      })
+      .finally(() => {
+        if (active) setServerSessionInitDone(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [applyServerWorkspace]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
-      if (isUserVerified(user)) {
-        hasHadFirebaseUser.active = true;
+      if (user) {
+        hasHadFirebaseUser.current = true;
+        setServerUser(null);
         setIsDemoMode(false);
-        await hydrateSignedInUser(user);
-      } else if (!user && hasHadFirebaseUser.active) {
-        hasHadFirebaseUser.active = false;
+        await hydrateFirebaseUser(user);
+      } else if (hasHadFirebaseUser.current) {
+        hasHadFirebaseUser.current = false;
         setPrescriptions([]);
         setCheckups([]);
         setMedicines([]);
         setContacts([]);
         setTrendAnalysis(null);
       }
-      setAuthReady(true);
+      setFirebaseInitDone(true);
     });
     return unsub;
-  }, [hydrateSignedInUser, hasHadFirebaseUser]);
+  }, [hydrateFirebaseUser]);
+
+  const isAuthenticated = Boolean(firebaseUser || serverUser);
 
   useEffect(() => {
-    if (isDemoMode && !isUserVerified(firebaseUser)) {
+    if (isDemoMode && !isAuthenticated) {
       const demo = loadDemoWorkspace();
       setProfile(demo.profile);
       setPrescriptions(demo.prescriptions);
@@ -228,10 +282,10 @@ function WorkspaceApp() {
       setContacts(demo.contacts);
       setTrendAnalysis(demo.trendAnalysis);
     }
-  }, [isDemoMode, firebaseUser]);
+  }, [isDemoMode, isAuthenticated]);
 
   const persistDemoIfActive = (next: Partial<DemoWorkspaceState>) => {
-    if (!isDemoMode || isUserVerified(firebaseUser)) return;
+    if (!isDemoMode || isAuthenticated) return;
     saveDemoWorkspace({
       profile: next.profile ?? profile,
       prescriptions: next.prescriptions ?? prescriptions,
@@ -254,14 +308,20 @@ function WorkspaceApp() {
     }
   };
 
-  const handleRefreshVerifiedUser = async (): Promise<User | null> => {
-    const updated = await refreshCurrentUser();
-    setFirebaseUser(updated);
-    if (isUserVerified(updated)) {
-      setIsDemoMode(false);
-      await hydrateSignedInUser(updated);
-    }
-    return updated;
+  const handlePasswordAuth = async (
+    mode: 'signin' | 'signup',
+    loginId: string,
+    password: string,
+  ) => {
+    setAuthError(null);
+    const trimmedLogin = loginId.trim();
+
+    const res =
+      mode === 'signup'
+        ? await signUpWithPasswordApi(trimmedLogin, password)
+        : await signInWithPasswordApi(trimmedLogin, password);
+
+    applyServerWorkspace(res.uid, res.email, res.workspace);
   };
 
   const handleEnterDemo = (mode: 'existing' | 'new') => {
@@ -287,19 +347,33 @@ function WorkspaceApp() {
     if (firebaseUser) {
       await signOutAccount();
     }
+    if (serverUser) {
+      await signOutPasswordApi().catch(() => undefined);
+      setServerUser(null);
+      setPrescriptions([]);
+      setCheckups([]);
+      setMedicines([]);
+      setContacts([]);
+      setTrendAnalysis(null);
+    }
     setIsDemoMode(false);
     setAuthError(null);
     setActiveTab('overview');
   };
 
-  const verifiedUser = isUserVerified(firebaseUser) ? firebaseUser : null;
-  const currentUid = verifiedUser?.uid ?? DEMO_UID;
+  const currentUid = firebaseUser?.uid ?? serverUser?.uid ?? DEMO_UID;
 
   const handleCompleteOnboarding = async (completed: UserProfile) => {
-    if (verifiedUser) {
+    if (firebaseUser) {
       const saved = await saveUserProfile(
-        verifiedUser.uid,
+        firebaseUser.uid,
         { ...completed, profileCompleted: true },
+        true,
+      );
+      setProfile(saved);
+    } else if (serverUser) {
+      const saved = await savePasswordProfile(
+        { ...completed, uid: serverUser.uid, profileCompleted: true },
         true,
       );
       setProfile(saved);
@@ -312,10 +386,16 @@ function WorkspaceApp() {
   };
 
   const handleSaveProfile = async (updated: UserProfile) => {
-    if (verifiedUser) {
+    if (firebaseUser) {
       const saved = await saveUserProfile(
-        verifiedUser.uid,
+        firebaseUser.uid,
         { ...updated, profileCompleted: true },
+        false,
+      );
+      setProfile(saved);
+    } else if (serverUser) {
+      const saved = await savePasswordProfile(
+        { ...updated, uid: serverUser.uid, profileCompleted: true },
         false,
       );
       setProfile(saved);
@@ -327,10 +407,13 @@ function WorkspaceApp() {
   };
 
   const handleSavePrescription = async (record: PrescriptionRecord) => {
-    if (verifiedUser) {
-      const saved = await savePrescriptionToFirestore(verifiedUser.uid, record);
+    if (firebaseUser) {
+      const saved = await savePrescriptionToFirestore(firebaseUser.uid, record);
       const withDrafts = { ...saved, extractedMedicines: record.extractedMedicines };
       setPrescriptions((prev) => [withDrafts, ...prev]);
+    } else if (serverUser) {
+      const saved = await savePasswordPrescription({ ...record, ownerId: serverUser.uid });
+      setPrescriptions((prev) => [saved, ...prev]);
     } else {
       const next = [record, ...prescriptions];
       setPrescriptions(next);
@@ -343,8 +426,10 @@ function WorkspaceApp() {
     answeredSymptoms: string,
     refinedAdvice: string,
   ) => {
-    if (verifiedUser) {
-      await updatePrescriptionRefinementInFirestore(verifiedUser.uid, id, answeredSymptoms, refinedAdvice);
+    if (firebaseUser) {
+      await updatePrescriptionRefinementInFirestore(firebaseUser.uid, id, answeredSymptoms, refinedAdvice);
+    } else if (serverUser) {
+      await refinePasswordPrescription(id, answeredSymptoms, refinedAdvice);
     }
     const next = prescriptions.map((p) =>
       p.id === id ? { ...p, answeredSymptoms, refinedAdvice } : p,
@@ -354,8 +439,10 @@ function WorkspaceApp() {
   };
 
   const handleDeletePrescription = async (id: string) => {
-    if (verifiedUser) {
-      await deletePrescriptionFromFirestore(verifiedUser.uid, id);
+    if (firebaseUser) {
+      await deletePrescriptionFromFirestore(firebaseUser.uid, id);
+    } else if (serverUser) {
+      await deletePasswordPrescription(id);
     }
     const next = prescriptions.filter((p) => p.id !== id);
     setPrescriptions(next);
@@ -363,8 +450,11 @@ function WorkspaceApp() {
   };
 
   const handleAddCheckup = async (report: CheckupReport) => {
-    if (verifiedUser) {
-      const saved = await saveCheckupToFirestore(verifiedUser.uid, report);
+    if (firebaseUser) {
+      const saved = await saveCheckupToFirestore(firebaseUser.uid, report);
+      setCheckups((prev) => [saved, ...prev]);
+    } else if (serverUser) {
+      const saved = await savePasswordCheckup({ ...report, ownerId: serverUser.uid });
       setCheckups((prev) => [saved, ...prev]);
     } else {
       const next = [report, ...checkups];
@@ -374,8 +464,10 @@ function WorkspaceApp() {
   };
 
   const handleDeleteCheckup = async (id: string) => {
-    if (verifiedUser) {
-      await deleteCheckupFromFirestore(verifiedUser.uid, id);
+    if (firebaseUser) {
+      await deleteCheckupFromFirestore(firebaseUser.uid, id);
+    } else if (serverUser) {
+      await deletePasswordCheckup(id);
     }
     const next = checkups.filter((c) => c.id !== id);
     setCheckups(next);
@@ -383,8 +475,11 @@ function WorkspaceApp() {
   };
 
   const handleAddMedicine = async (item: MedicineItem) => {
-    if (verifiedUser) {
-      const saved = await saveMedicineToFirestore(verifiedUser.uid, item);
+    if (firebaseUser) {
+      const saved = await saveMedicineToFirestore(firebaseUser.uid, item);
+      setMedicines((prev) => [...prev, saved]);
+    } else if (serverUser) {
+      const saved = await savePasswordMedicine({ ...item, ownerId: serverUser.uid });
       setMedicines((prev) => [...prev, saved]);
     } else {
       const next = [...medicines, item];
@@ -407,10 +502,16 @@ function WorkspaceApp() {
       lastTakenDate: '',
     }));
 
-    if (verifiedUser) {
+    if (firebaseUser) {
       const savedItems: MedicineItem[] = [];
       for (const item of newItems) {
-        savedItems.push(await saveMedicineToFirestore(verifiedUser.uid, item));
+        savedItems.push(await saveMedicineToFirestore(firebaseUser.uid, item));
+      }
+      setMedicines((prev) => [...prev, ...savedItems]);
+    } else if (serverUser) {
+      const savedItems: MedicineItem[] = [];
+      for (const item of newItems) {
+        savedItems.push(await savePasswordMedicine({ ...item, ownerId: serverUser.uid }));
       }
       setMedicines((prev) => [...prev, ...savedItems]);
     } else {
@@ -428,8 +529,10 @@ function WorkspaceApp() {
     const nextTaken = !currentlyTaken;
     const nextDate = nextTaken ? todayIso : '';
 
-    if (verifiedUser) {
-      await toggleMedicineTakenInFirestore(verifiedUser.uid, medicineId, nextTaken, nextDate);
+    if (firebaseUser) {
+      await toggleMedicineTakenInFirestore(firebaseUser.uid, medicineId, nextTaken, nextDate);
+    } else if (serverUser) {
+      await togglePasswordMedicine(medicineId, nextTaken, nextDate);
     }
     const next = medicines.map((m) =>
       m.id === medicineId ? { ...m, takenToday: nextTaken, lastTakenDate: nextDate } : m,
@@ -439,8 +542,10 @@ function WorkspaceApp() {
   };
 
   const handleDeleteMedicine = async (medicineId: string) => {
-    if (verifiedUser) {
-      await deleteMedicineFromFirestore(verifiedUser.uid, medicineId);
+    if (firebaseUser) {
+      await deleteMedicineFromFirestore(firebaseUser.uid, medicineId);
+    } else if (serverUser) {
+      await deletePasswordMedicine(medicineId);
     }
     const next = medicines.filter((m) => m.id !== medicineId);
     setMedicines(next);
@@ -448,8 +553,11 @@ function WorkspaceApp() {
   };
 
   const handleAddContact = async (contact: CareContact) => {
-    if (verifiedUser) {
-      const saved = await saveCareContactToFirestore(verifiedUser.uid, contact);
+    if (firebaseUser) {
+      const saved = await saveCareContactToFirestore(firebaseUser.uid, contact);
+      setContacts((prev) => [...prev, saved]);
+    } else if (serverUser) {
+      const saved = await savePasswordCareContact({ ...contact, ownerId: serverUser.uid });
       setContacts((prev) => [...prev, saved]);
     } else {
       const next = [...contacts, contact];
@@ -459,8 +567,10 @@ function WorkspaceApp() {
   };
 
   const handleDeleteContact = async (contactId: string) => {
-    if (verifiedUser) {
-      await deleteCareContactFromFirestore(verifiedUser.uid, contactId);
+    if (firebaseUser) {
+      await deleteCareContactFromFirestore(firebaseUser.uid, contactId);
+    } else if (serverUser) {
+      await deletePasswordCareContact(contactId);
     }
     const next = contacts.filter((c) => c.id !== contactId);
     setContacts(next);
@@ -472,7 +582,7 @@ function WorkspaceApp() {
     persistDemoIfActive({ trendAnalysis: result });
   };
 
-  if (!authReady) {
+  if (!firebaseInitDone || !serverSessionInitDone) {
     return (
       <div className="min-h-screen bg-[#F4F7F6] flex items-center justify-center p-6">
         <p className="text-sm text-[#4E615D]">Loading your VelaCare workspace...</p>
@@ -480,15 +590,11 @@ function WorkspaceApp() {
     );
   }
 
-  if (!verifiedUser && !isDemoMode) {
+  if (!isAuthenticated && !isDemoMode) {
     return (
       <AuthGate
         onGoogleSignIn={handleGoogleSignIn}
-        onEmailSignUp={signUpWithEmailPassword}
-        onEmailSignIn={signInWithEmailPassword}
-        onResendVerification={resendVerificationEmail}
-        onRefreshVerifiedUser={handleRefreshVerifiedUser}
-        onSendPhoneOtp={sendPhoneOtp}
+        onPasswordAuth={handlePasswordAuth}
         onEnterDemo={handleEnterDemo}
         authLoading={authLoading}
         authError={authError}
@@ -510,7 +616,7 @@ function WorkspaceApp() {
     return (
       <CreateProfileGate
         initialProfile={profile}
-        isDemoMode={isDemoMode && !verifiedUser}
+        isDemoMode={isDemoMode && !isAuthenticated}
         onCompleteProfile={handleCompleteOnboarding}
         onSignOut={handleSignOut}
       />
@@ -634,7 +740,7 @@ function WorkspaceApp() {
         {activeTab === 'preferences' && (
           <PreferencesView
             profile={profile}
-            isDemoMode={isDemoMode && !verifiedUser}
+            isDemoMode={isDemoMode && !isAuthenticated}
             onSaveProfile={handleSaveProfile}
             onSignOut={handleSignOut}
             onUpgradeToGoogleSignIn={handleGoogleSignIn}
