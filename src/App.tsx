@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  Bot,
   Camera,
   FileSpreadsheet,
   Home,
+  Info,
   PhoneCall,
   Pill,
   UserCircle2,
+  X,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
 import { CareTeamView } from './components/CareTeamView';
@@ -17,6 +20,7 @@ import { MedicinesView } from './components/MedicinesView';
 import { OverviewView } from './components/OverviewView';
 import { PreferencesView } from './components/PreferencesView';
 import { PrescriptionScannerView } from './components/PrescriptionScannerView';
+import { VcBotView } from './components/VcBotView';
 import {
   DEMO_CARE_CONTACTS,
   DEMO_CHECKUPS,
@@ -28,16 +32,21 @@ import {
 } from './data/demoSeed';
 import {
   auth,
+  connectGoogleCalendar,
   deleteCareContactFromFirestore,
+  deleteChatThreadFromFirestore,
   deleteCheckupFromFirestore,
   deleteMedicineFromFirestore,
   deletePrescriptionFromFirestore,
   fetchUserCareContacts,
+  fetchUserChats,
   fetchUserCheckups,
   fetchUserMedicines,
   fetchUserPrescriptions,
+  getCalendarAccessToken,
   loadOrCreateUserProfile,
   saveCareContactToFirestore,
+  saveChatThreadToFirestore,
   saveCheckupToFirestore,
   saveMedicineToFirestore,
   savePrescriptionToFirestore,
@@ -45,29 +54,39 @@ import {
   signInWithGoogle,
   signOutAccount,
   toggleMedicineTakenInFirestore,
+  updateMedicineCalendarEventInFirestore,
   updatePrescriptionRefinementInFirestore,
 } from './lib/firebase';
 import {
+  CalendarAuthExpiredError,
+  createDailyMedicineCalendarEvent,
+} from './lib/googleCalendar';
+import {
   deletePasswordCareContact,
+  deletePasswordChatThread,
   deletePasswordCheckup,
   deletePasswordMedicine,
   deletePasswordPrescription,
   fetchPasswordSession,
   refinePasswordPrescription,
   savePasswordCareContact,
+  savePasswordChatThread,
   savePasswordCheckup,
   savePasswordMedicine,
   savePasswordPrescription,
   savePasswordProfile,
+  sendWelcomeEmailApi,
   signInWithPasswordApi,
   signOutPasswordApi,
   signUpWithPasswordApi,
   togglePasswordMedicine,
+  updatePasswordMedicineCalendar,
   type ServerWorkspaceData,
 } from './lib/passwordAuth';
 import type {
   AppTab,
   CareContact,
+  ChatThread,
   CheckupReport,
   ExtractedMedicineDraft,
   MedicineItem,
@@ -77,7 +96,7 @@ import type {
 } from './types/health';
 import { getTodayIsoDate, isMedicineTakenForDate, makeSafeId } from './utils/healthLogic';
 
-const DEMO_STORAGE_KEY = 'velacare_demo_workspace_v2';
+const DEMO_STORAGE_KEY = 'velacare_demo_workspace_v3';
 
 interface DemoWorkspaceState {
   profile: UserProfile;
@@ -85,6 +104,7 @@ interface DemoWorkspaceState {
   checkups: CheckupReport[];
   medicines: MedicineItem[];
   contacts: CareContact[];
+  chats: ChatThread[];
   trendAnalysis: TrendAnalysisResult | null;
 }
 
@@ -116,6 +136,7 @@ function createFreshOnboardingDemoWorkspace(): DemoWorkspaceState {
     checkups: DEMO_CHECKUPS,
     medicines: createDemoMedicines(),
     contacts: DEMO_CARE_CONTACTS,
+    chats: [],
     trendAnalysis: DEMO_TREND_ANALYSIS,
   };
 }
@@ -124,9 +145,17 @@ function loadDemoWorkspace(): DemoWorkspaceState {
   try {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as DemoWorkspaceState;
+      const parsed = JSON.parse(raw) as Partial<DemoWorkspaceState>;
       if (parsed?.profile) {
-        return parsed;
+        return {
+          profile: parsed.profile,
+          prescriptions: Array.isArray(parsed.prescriptions) ? parsed.prescriptions : DEMO_PRESCRIPTIONS,
+          checkups: Array.isArray(parsed.checkups) ? parsed.checkups : DEMO_CHECKUPS,
+          medicines: Array.isArray(parsed.medicines) ? parsed.medicines : createDemoMedicines(),
+          contacts: Array.isArray(parsed.contacts) ? parsed.contacts : DEMO_CARE_CONTACTS,
+          chats: Array.isArray(parsed.chats) ? parsed.chats : [],
+          trendAnalysis: parsed.trendAnalysis ?? DEMO_TREND_ANALYSIS,
+        };
       }
     }
   } catch {
@@ -138,6 +167,7 @@ function loadDemoWorkspace(): DemoWorkspaceState {
     checkups: DEMO_CHECKUPS,
     medicines: createDemoMedicines(),
     contacts: DEMO_CARE_CONTACTS,
+    chats: [],
     trendAnalysis: DEMO_TREND_ANALYSIS,
   };
 }
@@ -150,12 +180,13 @@ function saveDemoWorkspace(state: DemoWorkspaceState): void {
   }
 }
 
-const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
-  { id: 'overview', label: 'Overview', icon: Home },
-  { id: 'scanner', label: 'Rx Scanner', icon: Camera },
-  { id: 'trends', label: 'Trends', icon: FileSpreadsheet },
-  { id: 'medicines', label: 'Medicines', icon: Pill },
-  { id: 'care', label: 'Care Team', icon: PhoneCall },
+const NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string; icon: typeof Home }> = [
+  { id: 'home', label: 'Home', mobileLabel: 'Home', icon: Home },
+  { id: 'vcbo', label: 'VC Bo', mobileLabel: 'VC Bo', icon: Bot },
+  { id: 'scanner', label: 'Explainer', mobileLabel: 'Explain', icon: Camera },
+  { id: 'trends', label: 'Trends', mobileLabel: 'Trends', icon: FileSpreadsheet },
+  { id: 'medicines', label: 'Medicines', mobileLabel: 'Meds', icon: Pill },
+  { id: 'care', label: 'Care Team', mobileLabel: 'Care', icon: PhoneCall },
 ];
 
 function WorkspaceApp() {
@@ -174,15 +205,20 @@ function WorkspaceApp() {
 
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<AppTab>('overview');
+  const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [dataLoading, setDataLoading] = useState(false);
+  const [calendarConnected, setCalendarConnected] = useState(false);
 
   const [profile, setProfile] = useState<UserProfile>(DEMO_PROFILE);
   const [prescriptions, setPrescriptions] = useState<PrescriptionRecord[]>([]);
   const [checkups, setCheckups] = useState<CheckupReport[]>([]);
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   const [contacts, setContacts] = useState<CareContact[]>([]);
+  const [savedChats, setSavedChats] = useState<ChatThread[]>([]);
+  // Always start a blank active chat on load/refresh; past chats stay in History.
+  const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(null);
   const [trendAnalysis, setTrendAnalysis] = useState<TrendAnalysisResult | null>(null);
 
   const hasHadFirebaseUser = useRef(false);
@@ -190,33 +226,40 @@ function WorkspaceApp() {
   const applyServerWorkspace = useCallback((uid: string, email: string, workspace: ServerWorkspaceData) => {
     setServerUser({ uid, email });
     setIsDemoMode(false);
+    setCalendarConnected(false);
     setAuthError(null);
     setProfile(workspace.profile);
     setPrescriptions(workspace.prescriptions);
     setCheckups(workspace.checkups);
     setMedicines(workspace.medicines);
     setContacts(workspace.careContacts);
+    setSavedChats(Array.isArray(workspace.chats) ? workspace.chats : []);
+    setActiveChatThreadId(null);
     setTrendAnalysis(null);
-    setActiveTab('overview');
+    setActiveTab('home');
   }, []);
 
   const hydrateFirebaseUser = useCallback(async (user: User) => {
     setDataLoading(true);
     setAuthError(null);
+    setCalendarConnected(Boolean(getCalendarAccessToken()));
     try {
       const prof = await loadOrCreateUserProfile(user);
       setProfile(prof);
 
-      const [rxList, chkList, medList, careList] = await Promise.all([
+      const [rxList, chkList, medList, careList, chatList] = await Promise.all([
         fetchUserPrescriptions(user.uid),
         fetchUserCheckups(user.uid),
         fetchUserMedicines(user.uid),
         fetchUserCareContacts(user.uid),
+        fetchUserChats(user.uid),
       ]);
       setPrescriptions(rxList);
       setCheckups(chkList);
       setMedicines(medList);
       setContacts(careList);
+      setSavedChats(chatList);
+      setActiveChatThreadId(null);
       setTrendAnalysis(null);
     } catch (err) {
       setAuthError(
@@ -259,10 +302,13 @@ function WorkspaceApp() {
         await hydrateFirebaseUser(user);
       } else if (hasHadFirebaseUser.current) {
         hasHadFirebaseUser.current = false;
+        setCalendarConnected(false);
         setPrescriptions([]);
         setCheckups([]);
         setMedicines([]);
         setContacts([]);
+        setSavedChats([]);
+        setActiveChatThreadId(null);
         setTrendAnalysis(null);
       }
       setFirebaseInitDone(true);
@@ -280,6 +326,8 @@ function WorkspaceApp() {
       setCheckups(demo.checkups);
       setMedicines(demo.medicines);
       setContacts(demo.contacts);
+      setSavedChats(demo.chats);
+      setActiveChatThreadId(null);
       setTrendAnalysis(demo.trendAnalysis);
     }
   }, [isDemoMode, isAuthenticated]);
@@ -292,6 +340,7 @@ function WorkspaceApp() {
       checkups: next.checkups ?? checkups,
       medicines: next.medicines ?? medicines,
       contacts: next.contacts ?? contacts,
+      chats: next.chats ?? savedChats,
       trendAnalysis: next.trendAnalysis !== undefined ? next.trendAnalysis : trendAnalysis,
     });
   };
@@ -299,8 +348,10 @@ function WorkspaceApp() {
   const handleGoogleSignIn = async () => {
     setAuthLoading(true);
     setAuthError(null);
+    setWorkspaceNotice(null);
     try {
       await signInWithGoogle();
+      setCalendarConnected(Boolean(getCalendarAccessToken()));
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Google Sign-In was cancelled or blocked.');
     } finally {
@@ -314,6 +365,7 @@ function WorkspaceApp() {
     password: string,
   ) => {
     setAuthError(null);
+    setWorkspaceNotice(null);
     const trimmedLogin = loginId.trim();
 
     const res =
@@ -322,6 +374,13 @@ function WorkspaceApp() {
         : await signInWithPasswordApi(trimmedLogin, password);
 
     applyServerWorkspace(res.uid, res.email, res.workspace);
+    if (mode === 'signup') {
+      if (res.welcomeEmailSent) {
+        setWorkspaceNotice(`Welcome email sent to ${res.email}.`);
+      } else if (res.welcomeEmailNote) {
+        setWorkspaceNotice(res.welcomeEmailNote);
+      }
+    }
   };
 
   const handleEnterDemo = (mode: 'existing' | 'new') => {
@@ -338,9 +397,12 @@ function WorkspaceApp() {
     setCheckups(demo.checkups);
     setMedicines(demo.medicines);
     setContacts(demo.contacts);
+    setSavedChats(demo.chats);
+    setActiveChatThreadId(null);
     setTrendAnalysis(demo.trendAnalysis);
     setIsDemoMode(true);
-    setActiveTab('overview');
+    setCalendarConnected(false);
+    setActiveTab('home');
   };
 
   const handleSignOut = async () => {
@@ -354,14 +416,22 @@ function WorkspaceApp() {
       setCheckups([]);
       setMedicines([]);
       setContacts([]);
+      setSavedChats([]);
+      setActiveChatThreadId(null);
       setTrendAnalysis(null);
     }
     setIsDemoMode(false);
+    setCalendarConnected(false);
     setAuthError(null);
-    setActiveTab('overview');
+    setWorkspaceNotice(null);
+    setActiveTab('home');
   };
 
   const currentUid = firebaseUser?.uid ?? serverUser?.uid ?? DEMO_UID;
+  const isGoogleUser = Boolean(
+    firebaseUser?.providerData.some((p) => p.providerId === 'google.com'),
+  );
+  const isPasswordAccount = Boolean(serverUser);
 
   const handleCompleteOnboarding = async (completed: UserProfile) => {
     if (firebaseUser) {
@@ -371,6 +441,15 @@ function WorkspaceApp() {
         true,
       );
       setProfile(saved);
+      if (saved.email && saved.email.includes('@')) {
+        void sendWelcomeEmailApi(saved.email, saved.preferredName || saved.firstName)
+          .then((r) => {
+            if (r.sent) {
+              setWorkspaceNotice(`Welcome email sent to ${saved.email}.`);
+            }
+          })
+          .catch(() => undefined);
+      }
     } else if (serverUser) {
       const saved = await savePasswordProfile(
         { ...completed, uid: serverUser.uid, profileCompleted: true },
@@ -382,7 +461,7 @@ function WorkspaceApp() {
       setProfile(next);
       persistDemoIfActive({ profile: next });
     }
-    setActiveTab('overview');
+    setActiveTab('home');
   };
 
   const handleSaveProfile = async (updated: UserProfile) => {
@@ -409,8 +488,12 @@ function WorkspaceApp() {
   const handleSavePrescription = async (record: PrescriptionRecord) => {
     if (firebaseUser) {
       const saved = await savePrescriptionToFirestore(firebaseUser.uid, record);
-      const withDrafts = { ...saved, extractedMedicines: record.extractedMedicines };
-      setPrescriptions((prev) => [withDrafts, ...prev]);
+      const withExtras: PrescriptionRecord = {
+        ...saved,
+        extractedMedicines: record.extractedMedicines,
+        hindiTranslation: record.hindiTranslation,
+      };
+      setPrescriptions((prev) => [withExtras, ...prev]);
     } else if (serverUser) {
       const saved = await savePasswordPrescription({ ...record, ownerId: serverUser.uid });
       setPrescriptions((prev) => [saved, ...prev]);
@@ -474,17 +557,20 @@ function WorkspaceApp() {
     persistDemoIfActive({ checkups: next });
   };
 
-  const handleAddMedicine = async (item: MedicineItem) => {
+  const handleAddMedicine = async (item: MedicineItem): Promise<MedicineItem> => {
     if (firebaseUser) {
       const saved = await saveMedicineToFirestore(firebaseUser.uid, item);
       setMedicines((prev) => [...prev, saved]);
+      return saved;
     } else if (serverUser) {
       const saved = await savePasswordMedicine({ ...item, ownerId: serverUser.uid });
       setMedicines((prev) => [...prev, saved]);
+      return saved;
     } else {
       const next = [...medicines, item];
       setMedicines(next);
       persistDemoIfActive({ medicines: next });
+      return item;
     }
   };
 
@@ -552,6 +638,42 @@ function WorkspaceApp() {
     persistDemoIfActive({ medicines: next });
   };
 
+  const handleConnectCalendar = async (): Promise<string | null> => {
+    if (!firebaseUser || !isGoogleUser) {
+      throw new Error('Sign in with Google to connect Google Calendar reminders.');
+    }
+    const token = await connectGoogleCalendar();
+    setCalendarConnected(Boolean(token));
+    return token;
+  };
+
+  const handleSyncMedicineToCalendar = async (med: MedicineItem): Promise<void> => {
+    if (!firebaseUser || !isGoogleUser) {
+      throw new Error('Sign in with Google to schedule Google Calendar reminders.');
+    }
+    let token = getCalendarAccessToken();
+    if (!token) {
+      token = await connectGoogleCalendar();
+      setCalendarConnected(Boolean(token));
+    }
+
+    try {
+      const created = await createDailyMedicineCalendarEvent(token, med);
+      await updateMedicineCalendarEventInFirestore(firebaseUser.uid, med.id, created.eventId);
+      setMedicines((prev) =>
+        prev.map((m) => (m.id === med.id ? { ...m, calendarEventId: created.eventId } : m)),
+      );
+    } catch (err) {
+      if (err instanceof CalendarAuthExpiredError) {
+        setCalendarConnected(false);
+      }
+      if (serverUser) {
+        await updatePasswordMedicineCalendar(med.id, '').catch(() => undefined);
+      }
+      throw err;
+    }
+  };
+
   const handleAddContact = async (contact: CareContact) => {
     if (firebaseUser) {
       const saved = await saveCareContactToFirestore(firebaseUser.uid, contact);
@@ -577,6 +699,35 @@ function WorkspaceApp() {
     persistDemoIfActive({ contacts: next });
   };
 
+  const handleSaveChatThread = async (thread: ChatThread) => {
+    let persisted = thread;
+    if (firebaseUser) {
+      persisted = await saveChatThreadToFirestore(firebaseUser.uid, thread);
+    } else if (serverUser) {
+      persisted = await savePasswordChatThread({ ...thread, ownerId: serverUser.uid });
+    }
+    const next = [persisted, ...savedChats.filter((c) => c.id !== persisted.id)].sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt),
+    );
+    setSavedChats(next);
+    setActiveChatThreadId(persisted.id);
+    persistDemoIfActive({ chats: next });
+  };
+
+  const handleDeleteChatThread = async (threadId: string) => {
+    if (firebaseUser) {
+      await deleteChatThreadFromFirestore(firebaseUser.uid, threadId);
+    } else if (serverUser) {
+      await deletePasswordChatThread(threadId);
+    }
+    const next = savedChats.filter((c) => c.id !== threadId);
+    setSavedChats(next);
+    if (activeChatThreadId === threadId) {
+      setActiveChatThreadId(null);
+    }
+    persistDemoIfActive({ chats: next });
+  };
+
   const handleSetTrendAnalysis = (result: TrendAnalysisResult) => {
     setTrendAnalysis(result);
     persistDemoIfActive({ trendAnalysis: result });
@@ -584,8 +735,10 @@ function WorkspaceApp() {
 
   if (!firebaseInitDone || !serverSessionInitDone) {
     return (
-      <div className="min-h-screen bg-[#F4F7F6] flex items-center justify-center p-6">
-        <p className="text-sm text-[#4E615D]">Loading your VelaCare workspace...</p>
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <div className="glass-panel rounded-3xl px-8 py-6 text-sm text-[#47605C]">
+          Opening your VelaCare space...
+        </div>
       </div>
     );
   }
@@ -604,9 +757,9 @@ function WorkspaceApp() {
 
   if (dataLoading) {
     return (
-      <div className="min-h-screen bg-[#F4F7F6] flex items-center justify-center p-6">
-        <div className="bg-white border border-[#DCE5E2] rounded-2xl p-8 text-center text-sm text-[#4E615D]">
-          Syncing your personal health records...
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <div className="glass-panel rounded-3xl p-8 text-center text-sm text-[#47605C]">
+          Loading your health reports, medicines, and chats...
         </div>
       </div>
     );
@@ -624,22 +777,26 @@ function WorkspaceApp() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F4F7F6] flex flex-col pb-20 md:pb-8">
-      {/* 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#DCE5E2]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-8">
+    <div className="min-h-screen flex flex-col pb-24 md:pb-10">
+      {/* 3-Zone Top Bar with iPhone-style Liquid Glass Tabs */}
+      <header className="sticky top-0 z-30 backdrop-blur-xl bg-white/55 border-b border-white/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 md:h-[72px] flex items-center justify-between gap-4">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
-            onClick={() => setActiveTab('overview')}
-            className="text-xl font-bold tracking-tight text-[#0F4C45] whitespace-nowrap shrink-0 font-display cursor-pointer"
+            onClick={() => setActiveTab('home')}
+            className="text-xl font-bold tracking-tight text-[#0C4F48] whitespace-nowrap shrink-0 font-display cursor-pointer"
           >
             VelaCare
           </button>
 
-          {/* Zone 2: Concise single-line nav links */}
-          <nav aria-label="Primary" className="hidden md:flex items-center gap-6">
+          {/* Zone 2: iPhone Liquid Glass Floating Pill Strip */}
+          <nav
+            aria-label="Primary"
+            className="hidden md:flex items-center gap-1 p-1.5 rounded-full liquid-glass-tabs"
+          >
             {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
               const active = activeTab === item.id;
               return (
                 <button
@@ -647,52 +804,84 @@ function WorkspaceApp() {
                   type="button"
                   onClick={() => setActiveTab(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={`py-1 text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                     active
-                      ? 'text-[#0F4C45] border-[#0F766E]'
-                      : 'text-[#4E615D] border-transparent hover:text-[#132320]'
+                      ? 'liquid-glass-tab-active'
+                      : 'text-[#47605C] hover:text-[#102421] hover:bg-white/55'
                   }`}
                 >
+                  <Icon className="w-3.5 h-3.5" />
                   {item.label}
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
+          {/* Zone 3: Single Profile & Preferences Action */}
           <button
             type="button"
             onClick={() => setActiveTab('preferences')}
             aria-label="Open preferences and profile"
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               activeTab === 'preferences'
-                ? 'bg-[#0F4C45] text-white'
-                : 'bg-[#F4F7F6] border border-[#CBD5E1] text-[#132320] hover:bg-[#E7EFEC]'
+                ? 'bg-[#0C4F48] text-white shadow-sm'
+                : 'liquid-glass-tabs text-[#102421] hover:bg-white/90'
             }`}
           >
             <UserCircle2 className="w-4 h-4" />
-            <span className="max-w-[110px] truncate">{profile.preferredName || profile.firstName || 'Preferences'}</span>
+            <span className="max-w-[110px] truncate">{profile.preferredName || profile.firstName || 'My Profile'}</span>
           </button>
         </div>
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-8">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-7">
         {authError && (
-          <div role="alert" className="mb-6 p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+          <div role="alert" className="mb-5 p-4 rounded-2xl bg-[#FEF2F2]/95 border border-[#FECACA] text-xs text-[#B91C1C]">
             {authError}
           </div>
         )}
 
-        {activeTab === 'overview' && (
+        {workspaceNotice && (
+          <div className="mb-5 p-4 rounded-2xl glass-panel border border-[#BBF7D0] text-xs text-[#0C4F48] flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2">
+              <Info className="w-4 h-4 shrink-0 text-[#0F766E]" />
+              {workspaceNotice}
+            </span>
+            <button
+              type="button"
+              onClick={() => setWorkspaceNotice(null)}
+              aria-label="Dismiss notice"
+              className="text-[#47605C] hover:text-[#102421] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'home' && (
           <OverviewView
             profile={profile}
             prescriptions={prescriptions}
             checkups={checkups}
             medicines={medicines}
             contacts={contacts}
+            trendAnalysis={trendAnalysis}
             onNavigate={setActiveTab}
-            onToggleMedicine={handleToggleMedicine}
+          />
+        )}
+        {activeTab === 'vcbo' && (
+          <VcBotView
+            uid={currentUid}
+            profile={profile}
+            prescriptions={prescriptions}
+            checkups={checkups}
+            medicines={medicines}
+            savedChats={savedChats}
+            activeThreadId={activeChatThreadId}
+            onSelectThread={setActiveChatThreadId}
+            onSaveThread={handleSaveChatThread}
+            onDeleteThread={handleDeleteChatThread}
           />
         )}
         {activeTab === 'scanner' && (
@@ -721,7 +910,11 @@ function WorkspaceApp() {
           <MedicinesView
             uid={currentUid}
             medicines={medicines}
+            isGoogleUser={isGoogleUser}
+            calendarConnected={calendarConnected}
+            onConnectCalendar={handleConnectCalendar}
             onAddMedicine={handleAddMedicine}
+            onSyncMedicineToCalendar={handleSyncMedicineToCalendar}
             onToggleTaken={handleToggleMedicine}
             onDeleteMedicine={handleDeleteMedicine}
           />
@@ -741,6 +934,10 @@ function WorkspaceApp() {
           <PreferencesView
             profile={profile}
             isDemoMode={isDemoMode && !isAuthenticated}
+            isPasswordAccount={isPasswordAccount}
+            isGoogleUser={isGoogleUser}
+            calendarConnected={calendarConnected}
+            onConnectCalendar={handleConnectCalendar}
             onSaveProfile={handleSaveProfile}
             onSignOut={handleSignOut}
             onUpgradeToGoogleSignIn={handleGoogleSignIn}
@@ -748,10 +945,10 @@ function WorkspaceApp() {
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar (Compact <= 15% height) */}
+      {/* Mobile Liquid Glass Bottom Dock */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-white/95 backdrop-blur-md border-t border-[#DCE5E2] grid grid-cols-5 items-center"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 liquid-glass-dock grid grid-cols-6 items-center px-1"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -762,12 +959,12 @@ function WorkspaceApp() {
               type="button"
               onClick={() => setActiveTab(item.id)}
               aria-current={active ? 'page' : undefined}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
-                active ? 'text-[#0F4C45]' : 'text-[#4E615D]'
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-2xl mx-0.5 text-[10px] font-semibold cursor-pointer transition-all ${
+                active ? 'liquid-glass-tab-active' : 'text-[#47605C]'
               }`}
             >
-              <Icon className="w-5 h-5" />
-              <span className="truncate max-w-[68px]">{item.label}</span>
+              <Icon className="w-4 h-4" />
+              <span className="truncate max-w-[54px]">{item.mobileLabel}</span>
             </button>
           );
         })}

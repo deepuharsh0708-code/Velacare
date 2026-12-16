@@ -5,15 +5,21 @@ import {
   ArrowUp,
   CheckCircle2,
   Download,
-  ImageUp,
+  FileUp,
   Loader2,
-  Plus,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import type { CheckupReport, TrendAnalysisResult, UserProfile } from '../types/health';
-import { getTodayIsoDate, makeSafeId, sortCheckupsChronologically } from '../utils/healthLogic';
+import {
+  buildHealthProgressSeries,
+  buildHealthStatusPieData,
+  getTodayIsoDate,
+  makeSafeId,
+  sortCheckupsChronologically,
+} from '../utils/healthLogic';
 import { exportTrendReportPdf } from '../utils/pdfExport';
+import { HealthProgressLineChart, HealthStatusPieChart } from './HealthCharts';
 
 interface CheckupTrendsViewProps {
   uid: string;
@@ -25,6 +31,13 @@ interface CheckupTrendsViewProps {
   onSetTrendAnalysis: (result: TrendAnalysisResult) => void;
 }
 
+const ACCEPTED_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
 export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
   uid,
   profile,
@@ -35,90 +48,102 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
   onSetTrendAnalysis,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [bannerImgFailed, setBannerImgFailed] = useState(false);
 
-  const [title, setTitle] = useState('');
-  const [reportDate, setReportDate] = useState(getTodayIsoDate());
-  const [findingsSummary, setFindingsSummary] = useState('');
-  const [markersText, setMarkersText] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
-  const [extracting, setExtracting] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
 
   const [analyzingTrends, setAnalyzingTrends] = useState(false);
   const [trendError, setTrendError] = useState<string | null>(null);
 
   const sortedCheckups = sortCheckupsChronologically(checkups);
+  const pieSlices = buildHealthStatusPieData(sortedCheckups, [], trendAnalysis);
+  const progressPoints = buildHealthProgressSeries(sortedCheckups, []);
 
-  const handleExtractFromPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setFormError('Please select a JPEG, PNG, or WebP checkup report image.');
+  const processUploadedReport = async (file: File) => {
+    setUploadError(null);
+    setUploadNotice(null);
+
+    const inferredMime =
+      file.type ||
+      (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : '');
+
+    if (!ACCEPTED_TYPES.has(inferredMime)) {
+      setUploadError('Please upload a PDF file or a JPEG, PNG, or WebP photo of your checkup report.');
       return;
     }
 
-    setExtracting(true);
-    setFormError(null);
+    if (file.size > 12 * 1024 * 1024) {
+      setUploadError('Please choose a report smaller than 12 MB.');
+      return;
+    }
 
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        const base64 = result.split(',')[1] || '';
-        const response = await fetch('/api/extract-checkup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            imageBase64: base64,
-            mimeType: file.type,
-            title,
-            reportDate,
-          }),
-        });
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.error || 'Could not extract checkup details.');
-        }
-        setTitle(data.title || 'Checkup Report');
-        if (data.reportDate) setReportDate(data.reportDate);
-        setFindingsSummary(data.findingsSummary || '');
-        setMarkersText(data.markersText || '');
-      } catch (err) {
-        setFormError(err instanceof Error ? err.message : 'Unable to read checkup image.');
-      } finally {
-        setExtracting(false);
+    setUploading(true);
+
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(new Error('Could not read the selected file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const base64 = dataUrl.split(',')[1] || '';
+      const response = await fetch('/api/extract-checkup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileBase64: base64,
+          mimeType: inferredMime,
+          title: file.name.replace(/\.[^/.]+$/, ''),
+          reportDate: getTodayIsoDate(),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Could not read details from this report.');
       }
-    };
-    reader.readAsDataURL(file);
+
+      const newReport: CheckupReport = {
+        id: makeSafeId('chk'),
+        ownerId: uid,
+        title: String(data.title || file.name.replace(/\.[^/.]+$/, '') || 'Checkup Report'),
+        reportDate: String(data.reportDate || getTodayIsoDate()),
+        findingsSummary: String(data.findingsSummary || 'Checkup report added.'),
+        markersText: String(data.markersText || ''),
+      };
+
+      await onAddCheckup(newReport);
+      setUploadNotice(`Added "${newReport.title}" (${newReport.reportDate}) and updated your charts.`);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Unable to upload this checkup file.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      void processUploadedReport(file);
+    }
     e.target.value = '';
   };
 
-  const handleAddReport = async (e: React.FormEvent) => {
+  const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    setFormError(null);
-    if (!title.trim() || !reportDate.trim() || !findingsSummary.trim()) {
-      setFormError('Please fill in the checkup title, date, and findings summary.');
-      return;
-    }
-    try {
-      await onAddCheckup({
-        id: makeSafeId('chk'),
-        ownerId: uid,
-        title: title.trim(),
-        reportDate: reportDate.trim(),
-        findingsSummary: findingsSummary.trim(),
-        markersText: markersText.trim(),
-      });
-      setTitle('');
-      setFindingsSummary('');
-      setMarkersText('');
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to save checkup report.');
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void processUploadedReport(file);
     }
   };
 
   const handleAnalyzeTrends = async () => {
     if (sortedCheckups.length === 0) {
-      setTrendError('Add at least one checkup report first to run longitudinal analysis.');
+      setTrendError('Upload at least one PDF or photo report first.');
       return;
     }
     setAnalyzingTrends(true);
@@ -131,7 +156,7 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
           reports: sortedCheckups,
           patientContext: [
             profile.age ? `Age ${profile.age}` : '',
-            profile.conditions ? `Conditions: ${profile.conditions}` : '',
+            profile.conditions ? `Focus: ${profile.conditions}` : '',
           ]
             .filter(Boolean)
             .join(', '),
@@ -139,11 +164,11 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
       });
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || 'Unable to analyze checkup trends.');
+        throw new Error(data.error || 'Could not analyze checkup reports.');
       }
       onSetTrendAnalysis(data as TrendAnalysisResult);
     } catch (err) {
-      setTrendError(err instanceof Error ? err.message : 'Unable to analyze trends.');
+      setTrendError(err instanceof Error ? err.message : 'Unable to analyze checkup reports.');
     } finally {
       setAnalyzingTrends(false);
     }
@@ -159,28 +184,37 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
   };
 
   return (
-    <div className="space-y-8">
-      {/* Header + Primary Actions */}
-      <section className="bg-white border border-[#DCE5E2] border-t-2 border-t-[#C26D18] rounded-2xl p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold text-[#C26D18] mb-1">Longitudinal Lab &amp; Prescription Trends</p>
-          <h1 className="text-2xl font-semibold text-[#132320]">Checkup History &amp; Report Analysis</h1>
-          <p className="text-sm text-[#4E615D] mt-1">
-            Add past checkup prescriptions or lab reports up to today, see whether your condition is resolving, check high or low markers, and export a PDF report.
+    <div className="space-y-7">
+      {/* Header + Actions */}
+      <section className="glass-panel rounded-3xl overflow-hidden relative p-6 lg:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        {!bannerImgFailed && (
+          <img
+            src="/src/assets/images/health_trends_editorial_1797426689512.jpg"
+            alt=""
+            aria-hidden="true"
+            onError={() => setBannerImgFailed(true)}
+            className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none select-none"
+          />
+        )}
+        <div className="relative z-10">
+          <p className="text-xs font-semibold text-[#B45309] mb-1">PDF &amp; Photo Checkup Comparison</p>
+          <h1 className="text-2xl lg:text-3xl font-bold text-[#102421]">Checkup Trends &amp; Progress</h1>
+          <p className="text-sm text-[#3B524E] mt-1 max-w-2xl">
+            Drop any PDF lab report or prescription photo below. Your charts update right away so you can see what got better, what is high or low, and download a clean PDF summary.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="relative z-10 flex flex-wrap items-center gap-3 shrink-0">
           <button
             type="button"
             onClick={handleAnalyzeTrends}
             disabled={analyzingTrends || sortedCheckups.length === 0}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#C26D18] text-white text-sm font-medium hover:bg-[#A85C12] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#B45309] text-white text-sm font-semibold hover:bg-[#92400E] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
           >
             {analyzingTrends ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Analyzing Reports...
+                Checking Reports...
               </>
             ) : (
               <>
@@ -194,7 +228,7 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
             type="button"
             onClick={handleDownloadPdf}
             disabled={!trendAnalysis}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#EEF2FF] border border-[#C7D2FE] text-[#2F4AC4] text-sm font-medium hover:bg-[#E0E7FF] disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/85 border border-white text-[#3730A3] text-sm font-semibold hover:bg-white disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             Create PDF Report
@@ -208,55 +242,64 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
         </div>
       )}
 
-      {/* Analysis Result Card */}
+      {/* Dynamic Pie + Progress Charts */}
+      <section aria-label="Checkup trend charts" className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <HealthStatusPieChart
+          slices={pieSlices}
+          title="Health Readings Breakdown"
+          subtitle="Updates dynamically with every checkup report you upload"
+        />
+        <HealthProgressLineChart
+          points={progressPoints}
+          title="Your Health Path Over Time"
+          subtitle="Tracks improvement across every checkup date"
+        />
+      </section>
+
+      {/* Plain-Language Trend Analysis Card */}
       {trendAnalysis && (
-        <section className="bg-white border border-[#E2E8E5] rounded-2xl p-6 lg:p-8 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-5 border-b border-[#E2E8E5]">
-            <div>
-              <div className="flex items-center gap-2 text-xs font-semibold">
-                {trendAnalysis.overallStatus === 'Improving' ? (
-                  <span className="inline-flex items-center gap-1.5 text-[#15803D]">
-                    <CheckCircle2 className="w-4 h-4" />
-                    Status: Improving
-                  </span>
-                ) : trendAnalysis.overallStatus === 'Needs Attention' ? (
-                  <span className="inline-flex items-center gap-1.5 text-[#B91C1C]">
-                    <AlertTriangle className="w-4 h-4" />
-                    Status: Needs Attention
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 text-[#B45309]">
-                    <AlertTriangle className="w-4 h-4" />
-                    Status: Stable
-                  </span>
-                )}
-              </div>
-              <h2 className="text-xl font-semibold text-[#132320] mt-1">
-                {trendAnalysis.headline}
-              </h2>
+        <section className="glass-panel rounded-3xl p-6 lg:p-7 space-y-6">
+          <div className="pb-4 border-b border-white/75">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              {trendAnalysis.overallStatus === 'Improving' ? (
+                <span className="inline-flex items-center gap-1.5 text-[#15803D]">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Overall Direction: Getting Better
+                </span>
+              ) : trendAnalysis.overallStatus === 'Needs Attention' ? (
+                <span className="inline-flex items-center gap-1.5 text-[#B91C1C]">
+                  <AlertTriangle className="w-4 h-4" />
+                  Overall Direction: Needs Care
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[#B45309]">
+                  <AlertTriangle className="w-4 h-4" />
+                  Overall Direction: Steady
+                </span>
+              )}
             </div>
+            <h2 className="text-xl font-bold text-[#102421] mt-1">{trendAnalysis.headline}</h2>
+            <p className="text-sm text-[#3B524E] leading-relaxed mt-2">{trendAnalysis.summary}</p>
           </div>
 
-          <p className="text-sm text-[#334155] leading-relaxed">{trendAnalysis.summary}</p>
-
           {trendAnalysis.markerDeltas.length > 0 && (
-            <div className="overflow-x-auto border border-[#E2E8E5] rounded-xl">
+            <div className="overflow-x-auto rounded-2xl bg-white/75 border border-white">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="bg-[#F7F9F8] border-b border-[#E2E8E5] text-xs font-semibold text-[#4E615D]">
-                    <th className="py-3 px-4">Marker / Indicator</th>
+                  <tr className="border-b border-[#E2E8E5] text-xs font-semibold text-[#47605C]">
+                    <th className="py-3 px-4">Test / Reading</th>
                     <th className="py-3 px-4">Earlier</th>
                     <th className="py-3 px-4">Latest</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Interpretation</th>
+                    <th className="py-3 px-4">Level</th>
+                    <th className="py-3 px-4">What It Means</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8E5]">
+                <tbody className="divide-y divide-[#E2E8E5]/70">
                   {trendAnalysis.markerDeltas.map((row) => (
-                    <tr key={row.marker} className="hover:bg-[#F7F9F8]/70">
-                      <td className="py-3 px-4 font-medium text-[#132320]">{row.marker}</td>
-                      <td className="py-3 px-4 font-mono text-xs text-[#4E615D] tabular-nums">{row.previousValue}</td>
-                      <td className="py-3 px-4 font-mono text-xs font-medium text-[#132320] tabular-nums">{row.latestValue}</td>
+                    <tr key={row.marker}>
+                      <td className="py-3 px-4 font-semibold text-[#102421]">{row.marker}</td>
+                      <td className="py-3 px-4 font-mono text-xs text-[#47605C] tabular-nums">{row.previousValue}</td>
+                      <td className="py-3 px-4 font-mono text-xs font-semibold text-[#102421] tabular-nums">{row.latestValue}</td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         {row.direction === 'High' ? (
                           <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C1C]">
@@ -275,7 +318,7 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-xs text-[#4E615D]">{row.interpretation}</td>
+                      <td className="py-3 px-4 text-xs text-[#3B524E]">{row.interpretation}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -283,10 +326,10 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-[#E2E8E5] pt-5">
-            <div className="p-4 rounded-xl bg-[#F1F9F7] border border-[#CBE7E1]">
-              <h3 className="text-sm font-semibold text-[#0F4C45] mb-2">Medical Suggestions</h3>
-              <ul className="space-y-1.5 text-sm text-[#334155]">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-4 rounded-2xl bg-[#F0FAF8]/90 border border-[#BCE5DD]">
+              <h3 className="text-sm font-semibold text-[#0F4C45] mb-2">Things to Ask Your Doctor</h3>
+              <ul className="space-y-1.5 text-sm text-[#243E3A]">
                 {trendAnalysis.medicalSuggestions.map((s) => (
                   <li key={s} className="flex items-start gap-2">
                     <span className="text-[#0F766E] font-bold">·</span>
@@ -295,9 +338,9 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
                 ))}
               </ul>
             </div>
-            <div className="p-4 rounded-xl bg-[#F2FBF5] border border-[#CBEAD5]">
-              <h3 className="text-sm font-semibold text-[#166534] mb-2">Self-Care Suggestions</h3>
-              <ul className="space-y-1.5 text-sm text-[#334155]">
+            <div className="p-4 rounded-2xl bg-[#F2FBF5]/90 border border-[#C3E9CE]">
+              <h3 className="text-sm font-semibold text-[#166534] mb-2">Simple Daily Habits That Help</h3>
+              <ul className="space-y-1.5 text-sm text-[#243E3A]">
                 {trendAnalysis.selfCareSuggestions.map((s) => (
                   <li key={s} className="flex items-start gap-2">
                     <span className="text-[#15803D] font-bold">·</span>
@@ -310,129 +353,99 @@ export const CheckupTrendsView: React.FC<CheckupTrendsViewProps> = ({
         </section>
       )}
 
-      {/* Upload / Add Checkup + Chronological History */}
+      {/* Single Unified PDF + Photo Dropzone + All Checkups So Far */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <section className="lg:col-span-5 bg-white border border-[#E2E8E5] rounded-2xl p-6">
-          <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#E2E8E5]">
-            <h2 className="text-base font-semibold text-[#132320]">Add Checkup Report</h2>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={extracting}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CBD5E1] text-xs font-medium text-[#132320] hover:bg-[#F1F5F4] cursor-pointer whitespace-nowrap"
-            >
-              <ImageUp className="w-3.5 h-3.5 text-[#0F766E]" />
-              {extracting ? 'Reading Photo...' : 'Scan from Photo'}
-            </button>
+        <section className="lg:col-span-5 glass-panel rounded-3xl p-6 space-y-4">
+          <div>
+            <h2 className="text-base font-semibold text-[#102421]">Upload Checkup Report</h2>
+            <p className="text-xs text-[#47605C] mt-0.5">
+              One place for any PDF lab report or photo — we read the numbers and update your charts automatically.
+            </p>
           </div>
 
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={handleExtractFromPhoto}
+            accept="application/pdf,image/jpeg,image/png,image/webp"
+            onChange={handleFileChange}
             className="hidden"
           />
 
-          <form onSubmit={handleAddReport} className="mt-4 space-y-4">
-            <div>
-              <label htmlFor="checkup-title" className="block text-xs font-medium text-[#4E615D] mb-1">
-                Report or Visit Title
-              </label>
-              <input
-                id="checkup-title"
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                maxLength={140}
-                placeholder="e.g., Follow-up Blood Panel"
-                className="w-full px-3 py-2 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="checkup-date" className="block text-xs font-medium text-[#4E615D] mb-1">
-                Checkup Date
-              </label>
-              <input
-                id="checkup-date"
-                type="date"
-                value={reportDate}
-                onChange={(e) => setReportDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[#CBD5E1] text-sm text-[#132320] font-mono tabular-nums"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="checkup-findings" className="block text-xs font-medium text-[#4E615D] mb-1">
-                Doctor Findings / Symptoms Summary
-              </label>
-              <textarea
-                id="checkup-findings"
-                rows={3}
-                value={findingsSummary}
-                onChange={(e) => setFindingsSummary(e.target.value)}
-                maxLength={1200}
-                placeholder="Summary of diagnosis, symptoms, or doctor notes from that visit."
-                className="w-full px-3 py-2 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="checkup-markers" className="block text-xs font-medium text-[#4E615D] mb-1">
-                Key Readings / Lab Values (Optional)
-              </label>
-              <input
-                id="checkup-markers"
-                type="text"
-                value={markersText}
-                onChange={(e) => setMarkersText(e.target.value)}
-                maxLength={800}
-                placeholder="e.g., BP 124/80, Glucose 104 mg/dL, CRP 3.2 mg/L"
-                className="w-full px-3 py-2 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
-              />
-            </div>
-
-            {formError && (
-              <p role="alert" className="text-xs text-[#B91C1C]">{formError}</p>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={handleDrop}
+            disabled={uploading}
+            className={`w-full rounded-2xl border-2 border-dashed p-8 text-center transition-colors cursor-pointer ${
+              dragging
+                ? 'border-[#0F766E] bg-[#ECFDF5]/80'
+                : 'border-[#94A3B8]/60 bg-white/55 hover:bg-white/85'
+            }`}
+          >
+            {uploading ? (
+              <div className="flex flex-col items-center gap-2">
+                <Loader2 className="w-8 h-8 animate-spin text-[#0F766E]" />
+                <p className="text-sm font-semibold text-[#102421]">Reading your report...</p>
+                <p className="text-xs text-[#47605C]">Extracting readings and updating your charts</p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <span className="w-12 h-12 rounded-2xl bg-[#E6F4F1] text-[#0F766E] flex items-center justify-center">
+                  <FileUp className="w-6 h-6" />
+                </span>
+                <p className="text-sm font-semibold text-[#102421]">
+                  Tap or Drop a Checkup PDF or Photo
+                </p>
+                <p className="text-xs text-[#47605C]">
+                  Accepts PDF, JPG, PNG, or WebP (up to 12 MB)
+                </p>
+              </div>
             )}
+          </button>
 
-            <button
-              type="submit"
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F766E] text-white text-sm font-medium hover:bg-[#115E59] cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Save Checkup to Timeline
-            </button>
-          </form>
+          {uploadNotice && (
+            <div role="status" className="p-3 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-xs text-[#15803D] flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{uploadNotice}</span>
+            </div>
+          )}
+
+          {uploadError && (
+            <div role="alert" className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+              {uploadError}
+            </div>
+          )}
         </section>
 
-        <section className="lg:col-span-7 bg-white border border-[#E2E8E5] rounded-2xl p-6">
-          <h2 className="text-base font-semibold text-[#132320] pb-4 border-b border-[#E2E8E5]">
-            Chronological Checkups Till Date ({sortedCheckups.length})
+        <section className="lg:col-span-7 glass-panel rounded-3xl p-6">
+          <h2 className="text-base font-semibold text-[#102421] pb-4 border-b border-white/75">
+            All Checkups So Far ({sortedCheckups.length})
           </h2>
 
           {sortedCheckups.length === 0 ? (
-            <p className="py-10 text-center text-sm text-[#4E615D]">
-              No checkups recorded yet. Add your past prescriptions or scan a report photo to start tracking progress.
+            <p className="py-10 text-center text-sm text-[#47605C]">
+              No checkup reports uploaded yet. Upload a PDF or photo on the left to start seeing your charts.
             </p>
           ) : (
-            <ul className="divide-y divide-[#E2E8E5]">
+            <ul className="divide-y divide-white/75">
               {sortedCheckups.map((rep) => (
                 <li key={rep.id} className="py-4 flex items-start justify-between gap-4">
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#4E615D]">
-                      <span className="font-mono tabular-nums text-[#0F766E] font-medium">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#47605C]">
+                      <span className="font-mono tabular-nums text-[#0F766E] font-semibold">
                         {rep.reportDate}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-semibold text-[#132320] text-sm">{rep.title}</span>
+                      <span className="font-semibold text-[#102421] text-sm">{rep.title}</span>
                     </div>
-                    <p className="text-sm text-[#334155] leading-relaxed">
-                      {rep.findingsSummary}
-                    </p>
+                    <p className="text-sm text-[#3B524E] leading-relaxed">{rep.findingsSummary}</p>
                     {rep.markersText && (
-                      <p className="text-xs font-mono text-[#4E615D] bg-[#F7F9F8] border border-[#E2E8E5] rounded-lg px-2.5 py-1.5 inline-block mt-1">
+                      <p className="text-xs font-mono text-[#334155] bg-white/75 border border-white rounded-lg px-2.5 py-1.5 inline-block mt-1">
                         {rep.markersText}
                       </p>
                     )}

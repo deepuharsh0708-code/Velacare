@@ -1,5 +1,7 @@
 import type {
   CareContact,
+  ChatMessage,
+  ChatThread,
   CheckupReport,
   MedicineItem,
   PrescriptionRecord,
@@ -35,6 +37,7 @@ export const BLUEPRINT_LIMITS = {
   scheduledTimeMax: 20,
   mealMax: 80,
   notesMax: 300,
+  calendarEventIdMax: 160,
   contactNameMax: 100,
   contactRoleMax: 80,
   phoneMin: 5,
@@ -43,6 +46,9 @@ export const BLUEPRINT_LIMITS = {
   contactNotesMax: 240,
   maxArrayItems: 8,
   maxArrayItemLen: 400,
+  chatTitleMax: 120,
+  chatMessagesMax: 60,
+  chatTextMax: 3000,
 } as const;
 
 export const VALID_TIMING_SLOTS: readonly TimingSlot[] = [
@@ -155,7 +161,7 @@ export function validatePrescriptionPayload(input: Partial<PrescriptionRecord>):
   const diagnosisSummary = clampStr(input.diagnosisSummary, BLUEPRINT_LIMITS.summaryMax);
 
   if (!title || !recordedDate || !conditionName || !diagnosisSummary) {
-    return { ok: false, error: 'Prescription title, date, condition, and diagnosis summary are required.' };
+    return { ok: false, error: 'Prescription title, date, condition, and summary are required.' };
   }
   const status = VALID_PRESCRIPTION_STATUSES.includes(input.status as any)
     ? (input.status as PrescriptionRecord['status'])
@@ -171,6 +177,7 @@ export function validatePrescriptionPayload(input: Partial<PrescriptionRecord>):
       conditionName,
       diagnosisSummary,
       possibleCauses: clampStringList(input.possibleCauses),
+      preventionGuidance: clampStringList(input.preventionGuidance),
       medicalGuidance: clampStringList(input.medicalGuidance),
       selfCareGuidance: clampStringList(input.selfCareGuidance),
       symptomQuestions: clampStringList(input.symptomQuestions),
@@ -216,6 +223,7 @@ export function validateMedicinePayload(input: Partial<MedicineItem>): { ok: tru
   if (!VALID_TIMING_SLOTS.includes(input.timingSlot as TimingSlot)) {
     return { ok: false, error: 'Timing slot must be Morning, Afternoon, Evening, or Night.' };
   }
+  const calendarEventId = clampStr(input.calendarEventId, BLUEPRINT_LIMITS.calendarEventIdMax);
   return {
     ok: true,
     data: {
@@ -229,6 +237,7 @@ export function validateMedicinePayload(input: Partial<MedicineItem>): { ok: tru
       notes: clampStr(input.notes, BLUEPRINT_LIMITS.notesMax),
       takenToday: Boolean(input.takenToday),
       lastTakenDate: clampStr(input.lastTakenDate, BLUEPRINT_LIMITS.dateMax),
+      ...(calendarEventId ? { calendarEventId } : {}),
     },
   };
 }
@@ -256,6 +265,36 @@ export function validateCareContactPayload(input: Partial<CareContact>): { ok: t
       phone,
       notes: clampStr(input.notes, BLUEPRINT_LIMITS.contactNotesMax),
       isPrimary: Boolean(input.isPrimary),
+    },
+  };
+}
+
+export function validateChatThreadPayload(input: Partial<ChatThread>): { ok: true; data: ChatThread } | { ok: false; error: string } {
+  if (!isValidDocumentId(input.id) || !isValidDocumentId(input.ownerId)) {
+    return { ok: false, error: 'Invalid chat thread or owner identifier.' };
+  }
+  const title = clampStr(input.title || 'New Health Chat', BLUEPRINT_LIMITS.chatTitleMax) || 'New Health Chat';
+  const updatedAt = clampStr(input.updatedAt || new Date().toISOString(), 40);
+  const rawMsgs = Array.isArray(input.messages) ? input.messages : [];
+  const messages: ChatMessage[] = rawMsgs
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
+    .slice(-BLUEPRINT_LIMITS.chatMessagesMax)
+    .map((m, idx) => ({
+      id: isValidDocumentId(m.id) ? m.id : `msg_${idx}_${Date.now()}`,
+      role: m.role,
+      text: clampStr(m.text, BLUEPRINT_LIMITS.chatTextMax),
+      createdAt: clampStr(m.createdAt || updatedAt, 40),
+      language: m.language === 'hi' ? 'hi' : 'en',
+    }));
+
+  return {
+    ok: true,
+    data: {
+      id: input.id,
+      ownerId: input.ownerId,
+      title,
+      updatedAt,
+      messages,
     },
   };
 }

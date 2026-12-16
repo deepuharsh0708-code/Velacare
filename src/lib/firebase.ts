@@ -26,6 +26,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
   CareContact,
+  ChatThread,
   CheckupReport,
   MedicineItem,
   PrescriptionRecord,
@@ -33,6 +34,7 @@ import type {
 } from '../types/health';
 import {
   validateCareContactPayload,
+  validateChatThreadPayload,
   validateCheckupPayload,
   validateMedicinePayload,
   validatePrescriptionPayload,
@@ -42,7 +44,19 @@ import {
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
 const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('https://www.googleapis.com/auth/calendar.events');
+
+let inMemoryCalendarAccessToken: string | null = null;
+
+export function getCalendarAccessToken(): string | null {
+  return inMemoryCalendarAccessToken;
+}
+
+export function clearCalendarAccessToken(): void {
+  inMemoryCalendarAccessToken = null;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -109,7 +123,26 @@ void testConnection();
 
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (credential?.accessToken) {
+    inMemoryCalendarAccessToken = credential.accessToken;
+  }
   return result.user;
+}
+
+export async function connectGoogleCalendar(): Promise<string> {
+  const calendarProvider = new GoogleAuthProvider();
+  calendarProvider.addScope('https://www.googleapis.com/auth/calendar.events');
+  if (auth.currentUser?.email) {
+    calendarProvider.setCustomParameters({ login_hint: auth.currentUser.email });
+  }
+  const result = await signInWithPopup(auth, calendarProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error('Google Calendar permission was not granted. Please allow Calendar access in the popup.');
+  }
+  inMemoryCalendarAccessToken = credential.accessToken;
+  return credential.accessToken;
 }
 
 export async function signUpWithEmailPassword(email: string, password: string): Promise<User> {
@@ -123,6 +156,7 @@ export async function signInWithEmailPassword(email: string, password: string): 
 }
 
 export async function signOutAccount(): Promise<void> {
+  inMemoryCalendarAccessToken = null;
   await signOut(auth);
 }
 
@@ -160,7 +194,6 @@ export async function loadOrCreateUserProfile(user: User): Promise<UserProfile> 
         ),
       };
 
-      // Normalize legacy profile documents seamlessly if new keys were absent
       if (data.firstName === undefined || data.profileCompleted === undefined) {
         const validated = validateUserProfilePayload(hydrated);
         if (validated.ok) {
@@ -250,12 +283,19 @@ export async function savePrescriptionToFirestore(uid: string, record: Prescript
   const validated = validatePrescriptionPayload({ ...record, ownerId: uid });
   if (!validated.ok) throw new Error(validated.error);
   const path = `users/${uid}/prescriptions/${validated.data.id}`;
+  const fullRecord: PrescriptionRecord = {
+    ...validated.data,
+    ...(Array.isArray(record.extractedMedicines) && record.extractedMedicines.length > 0
+      ? { extractedMedicines: record.extractedMedicines }
+      : {}),
+    ...(record.hindiTranslation ? { hindiTranslation: record.hindiTranslation } : {}),
+  };
   try {
     await setDoc(doc(db, `users/${uid}/prescriptions`, validated.data.id), {
-      ...validated.data,
+      ...fullRecord,
       createdAt: serverTimestamp(),
     });
-    return validated.data;
+    return fullRecord;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -373,6 +413,21 @@ export async function toggleMedicineTakenInFirestore(
   }
 }
 
+export async function updateMedicineCalendarEventInFirestore(
+  uid: string,
+  medicineId: string,
+  calendarEventId: string,
+): Promise<void> {
+  const path = `users/${uid}/medicines/${medicineId}`;
+  try {
+    await updateDoc(doc(db, `users/${uid}/medicines`, medicineId), {
+      calendarEventId: calendarEventId.slice(0, 160),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function deleteMedicineFromFirestore(uid: string, medicineId: string): Promise<void> {
   const path = `users/${uid}/medicines/${medicineId}`;
   try {
@@ -415,6 +470,46 @@ export async function deleteCareContactFromFirestore(uid: string, contactId: str
   const path = `users/${uid}/careContacts/${contactId}`;
   try {
     await deleteDoc(doc(db, `users/${uid}/careContacts`, contactId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchUserChats(uid: string): Promise<ChatThread[]> {
+  const path = `users/${uid}/chats`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(30));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({
+        ...(d.data() as ChatThread),
+        createdAt: undefined,
+      }))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveChatThreadToFirestore(uid: string, thread: ChatThread): Promise<ChatThread> {
+  const validated = validateChatThreadPayload({ ...thread, ownerId: uid });
+  if (!validated.ok) throw new Error(validated.error);
+  const path = `users/${uid}/chats/${validated.data.id}`;
+  try {
+    await setDoc(doc(db, `users/${uid}/chats`, validated.data.id), {
+      ...validated.data,
+      createdAt: serverTimestamp(),
+    });
+    return validated.data;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteChatThreadFromFirestore(uid: string, chatId: string): Promise<void> {
+  const path = `users/${uid}/chats/${chatId}`;
+  try {
+    await deleteDoc(doc(db, `users/${uid}/chats`, chatId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

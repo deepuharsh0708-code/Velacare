@@ -37,7 +37,7 @@ export function exportTrendReportPdf(params: {
   doc.setFillColor(15, 118, 110);
   doc.rect(0, 0, pageWidth, 8, 'F');
 
-  addWrapped('VelaCare Longitudinal Checkup & Trend Report', 18, [19, 35, 32], true);
+  addWrapped('VelaCare Health Progress Report', 18, [19, 35, 32], true);
   y += 2;
   const displayName = [profile.firstName, profile.surname].filter(Boolean).join(' ') || profile.preferredName;
   addWrapped(
@@ -55,7 +55,7 @@ export function exportTrendReportPdf(params: {
   doc.line(margin, y, pageWidth - margin, y);
   y += 18;
 
-  addWrapped(`Overall Trajectory: ${analysis.overallStatus}`, 13, [15, 118, 110], true);
+  addWrapped(`Overall Progress: ${analysis.overallStatus}`, 13, [15, 118, 110], true);
   y += 2;
   addWrapped(analysis.headline, 11, [19, 35, 32], true);
   y += 4;
@@ -64,7 +64,7 @@ export function exportTrendReportPdf(params: {
 
   // Marker changes
   if (analysis.markerDeltas.length > 0) {
-    addWrapped('Key Markers & Direction Changes', 13, [19, 35, 32], true);
+    addWrapped('Numbers & Test Changes', 13, [19, 35, 32], true);
     y += 4;
     for (const delta of analysis.markerDeltas) {
       ensureSpace(44);
@@ -81,14 +81,14 @@ export function exportTrendReportPdf(params: {
   }
 
   // Suggestions
-  addWrapped('Medical Follow-Up Suggestions', 13, [19, 35, 32], true);
+  addWrapped('Things to Ask Your Doctor', 13, [19, 35, 32], true);
   y += 4;
   for (const item of analysis.medicalSuggestions) {
     addWrapped(`• ${item}`, 10, [51, 65, 85]);
   }
   y += 8;
 
-  addWrapped('Personal Self-Care Recommendations', 13, [19, 35, 32], true);
+  addWrapped('Simple Everyday Habits', 13, [19, 35, 32], true);
   y += 4;
   for (const item of analysis.selfCareSuggestions) {
     addWrapped(`• ${item}`, 10, [51, 65, 85]);
@@ -96,7 +96,7 @@ export function exportTrendReportPdf(params: {
   y += 12;
 
   // Chronological checkups included
-  addWrapped(`Included Checkups (${reports.length})`, 13, [19, 35, 32], true);
+  addWrapped(`All Checkups So Far (${reports.length})`, 13, [19, 35, 32], true);
   y += 4;
   for (const rep of reports) {
     ensureSpace(46);

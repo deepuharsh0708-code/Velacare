@@ -78,9 +78,10 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'recordedDate', 'conditionName',
-          'diagnosisSummary', 'possibleCauses', 'medicalGuidance',
-          'selfCareGuidance', 'symptomQuestions', 'answeredSymptoms',
-          'refinedAdvice', 'status', 'createdAt'
+          'diagnosisSummary', 'possibleCauses', 'preventionGuidance',
+          'medicalGuidance', 'selfCareGuidance', 'symptomQuestions',
+          'answeredSymptoms', 'refinedAdvice', 'status',
+          'extractedMedicines', 'hindiTranslation', 'createdAt'
         ])
         && data.id == docId
         && data.ownerId == userId
@@ -91,11 +92,14 @@ service cloud.firestore {
         && isValidString(data.conditionName, 1, 160)
         && isValidString(data.diagnosisSummary, 1, 1200)
         && isValidShortStringList(data.possibleCauses, 8)
+        && (!('preventionGuidance' in data) || isValidShortStringList(data.preventionGuidance, 8))
         && isValidShortStringList(data.medicalGuidance, 8)
         && isValidShortStringList(data.selfCareGuidance, 8)
         && isValidShortStringList(data.symptomQuestions, 8)
         && isValidString(data.answeredSymptoms, 0, 1000)
         && isValidString(data.refinedAdvice, 0, 1200)
+        && (!('extractedMedicines' in data) || (data.extractedMedicines is list && data.extractedMedicines.size() <= 15))
+        && (!('hindiTranslation' in data) || (data.hindiTranslation is map && data.hindiTranslation.keys().size() <= 10))
         && data.status in ['active', 'monitoring', 'resolved']
         && data.createdAt is timestamp;
     }
@@ -129,7 +133,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'name', 'dosageQuantity', 'timingSlot',
           'scheduledTime', 'mealInstruction', 'notes', 'takenToday',
-          'lastTakenDate', 'createdAt'
+          'lastTakenDate', 'calendarEventId', 'createdAt'
         ])
         && data.id == docId
         && data.ownerId == userId
@@ -143,6 +147,7 @@ service cloud.firestore {
         && isValidString(data.notes, 0, 300)
         && data.takenToday is bool
         && isValidString(data.lastTakenDate, 0, 32)
+        && (!('calendarEventId' in data) || isValidString(data.calendarEventId, 0, 160))
         && data.createdAt is timestamp;
     }
 
@@ -163,6 +168,20 @@ service cloud.firestore {
         && data.phone.matches('^[+0-9\\s\\-()]{5,32}$')
         && isValidString(data.notes, 0, 240)
         && data.isPrimary is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChatThread(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'updatedAt', 'messages', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'updatedAt', 'messages', 'createdAt'])
+        && data.id == docId
+        && data.ownerId == userId
+        && isValidId(data.id)
+        && isValidString(data.ownerId, 1, 128)
+        && isValidString(data.title, 1, 120)
+        && isValidString(data.updatedAt, 1, 40)
+        && data.messages is list
+        && data.messages.size() <= 60
         && data.createdAt is timestamp;
     }
 
@@ -220,7 +239,8 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['takenToday', 'lastTakenDate']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'dosageQuantity', 'timingSlot', 'scheduledTime', 'mealInstruction', 'notes'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['calendarEventId']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'dosageQuantity', 'timingSlot', 'scheduledTime', 'mealInstruction', 'notes', 'calendarEventId'])
           );
         allow delete: if isValidId(userId) && isValidId(medicineId) && isOwner(userId);
       }
@@ -237,6 +257,20 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'phone', 'notes', 'isPrimary']);
         allow delete: if isValidId(userId) && isValidId(contactId) && isOwner(userId);
+      }
+
+      match /chats/{chatId} {
+        allow get: if isValidId(userId) && isValidId(chatId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(chatId) && isOwner(userId)
+          && isValidChatThread(incoming(), userId, chatId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(chatId) && isOwner(userId)
+          && isValidChatThread(incoming(), userId, chatId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt', 'messages']);
+        allow delete: if isValidId(userId) && isValidId(chatId) && isOwner(userId);
       }
     }
   }

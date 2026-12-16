@@ -14,6 +14,11 @@ import {
   parseJsonSafely,
 } from './server/resilience';
 import { PasswordWorkspaceStore, SESSION_COOKIE_NAME } from './server/passwordStore';
+import {
+  isSmtpConfigured,
+  sendPasswordResetCodeEmail,
+  sendWelcomeAccountEmail,
+} from './server/mailer';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,14 +29,20 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/webp',
 ]);
 
-const MAX_BASE64_CHARS = 12 * 1024 * 1024; // ~9 MB binary image
+const ALLOWED_CHECKUP_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+]);
+
+const MAX_BASE64_CHARS = 16 * 1024 * 1024;
 
 const aiCache = new BoundedTtlCache<unknown>(150, 15 * 60 * 1000);
 const aiInFlight = new Map<string, Promise<unknown>>();
 const aiLimiter = new ConcurrencyLimiter(8, 48, 25000);
 const passwordStore = new PasswordWorkspaceStore();
 
-// Lightweight sliding-window rate limiter to protect Node under heavy traffic spikes
 const ipRequestBuckets = new Map<string, { count: number; resetAt: number }>();
 function rateLimitApi(req: Request, res: Response, next: NextFunction): void {
   if (req.path === '/api/health') {
@@ -49,9 +60,9 @@ function rateLimitApi(req: Request, res: Response, next: NextFunction): void {
     ipRequestBuckets.set(ip, bucket);
   }
   bucket.count += 1;
-  if (bucket.count > 120) {
+  if (bucket.count > 160) {
     res.status(429).json({
-      error: 'Too many requests from this session. Please wait a moment and try again.',
+      error: 'Too many requests right now. Please wait a moment and try again.',
     });
     return;
   }
@@ -74,18 +85,18 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   if (isAuthOrConfigError(err)) {
     return {
       status: 403,
-      message: 'The server Gemini API key is invalid or unauthorized. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      message: 'The server Gemini API key is invalid or unauthorized. Please check GEMINI_API_KEY in Settings > Secrets.',
     };
   }
   if (isTransientUpstreamError(err)) {
     return {
       status: 503,
-      message: 'Our AI medical analyzer is experiencing very high demand right now. We retried automatically across primary and backup capacity — please wait a few seconds and tap Analyze again.',
+      message: 'Our AI helper is busy right now. Please wait a few seconds and try again.',
     };
   }
   return {
     status: 502,
-    message: raw || 'Unable to reach AI analysis service.',
+    message: raw || 'Unable to reach AI helper.',
   };
 }
 
@@ -94,13 +105,34 @@ function validateImagePayload(
   mimeType: unknown,
 ): { ok: true; data: string; mime: string } | { ok: false; error: string } {
   if (typeof mimeType !== 'string' || !ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) {
-    return { ok: false, error: 'Please upload a JPEG, PNG, or WebP image.' };
+    return { ok: false, error: 'Please upload a JPEG, PNG, or WebP photo.' };
   }
   if (typeof imageBase64 !== 'string' || imageBase64.length < 32 || imageBase64.length > MAX_BASE64_CHARS) {
-    return { ok: false, error: 'Image size must be between 32 bytes and 9 MB.' };
+    return { ok: false, error: 'Photo size must be under 12 MB.' };
   }
   const cleaned = imageBase64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '').trim();
   return { ok: true, data: cleaned, mime: mimeType };
+}
+
+function validateCheckupFilePayload(
+  fileBase64: unknown,
+  mimeType: unknown,
+): { ok: true; data: string; mime: string; isPdf: boolean } | { ok: false; error: string } {
+  if (typeof mimeType !== 'string' || !ALLOWED_CHECKUP_MIME_TYPES.has(mimeType)) {
+    return { ok: false, error: 'Please upload a PDF file or a JPEG, PNG, or WebP photo.' };
+  }
+  if (typeof fileBase64 !== 'string' || fileBase64.length < 32 || fileBase64.length > MAX_BASE64_CHARS) {
+    return { ok: false, error: 'File size must be under 12 MB.' };
+  }
+  const cleaned = fileBase64
+    .replace(/^data:(?:image\/[a-zA-Z+]+|application\/pdf);base64,/, '')
+    .trim();
+  return {
+    ok: true,
+    data: cleaned,
+    mime: mimeType,
+    isPdf: mimeType === 'application/pdf',
+  };
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -159,7 +191,7 @@ function getAuthenticatedUid(req: Request): string | null {
 function requirePasswordSession(req: Request, res: Response): string | null {
   const uid = getAuthenticatedUid(req);
   if (!uid) {
-    res.status(401).json({ error: 'Your session expired. Please sign in with your password again.' });
+    res.status(401).json({ error: 'Your session expired. Please sign in again.' });
     return null;
   }
   return uid;
@@ -168,17 +200,15 @@ function requirePasswordSession(req: Request, res: Response): string | null {
 async function createApp() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '22mb' }));
   app.use('/api', rateLimitApi);
 
   app.get('/api/health', (_req, res) => {
     const aiConfigured = Boolean(getGeminiClient());
-    res.json({ ok: true, aiConfigured });
+    const smtpConfigured = isSmtpConfigured();
+    res.json({ ok: true, aiConfigured, smtpConfigured });
   });
 
-  // =========================================================================
-  // Password Authentication & Private Workspace Routes
-  // =========================================================================
   app.get('/api/auth/session', (req, res) => {
     const uid = getAuthenticatedUid(req);
     if (!uid) {
@@ -205,14 +235,29 @@ async function createApp() {
       const created = await passwordStore.signUp(String(loginId ?? ''), String(password ?? ''));
       writeSessionCookie(req, res, created.token);
       const workspace = passwordStore.getWorkspace(created.uid);
+      const emailResult = await sendWelcomeAccountEmail(created.email, created.email);
       res.json({
         uid: created.uid,
         email: created.email,
         workspace,
+        welcomeEmailSent: emailResult.sent,
+        welcomeEmailNote: emailResult.reason,
       });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to create account.' });
     }
+  });
+
+  app.post('/api/auth/welcome-email', async (req, res) => {
+    const { email, name } = req.body ?? {};
+    const safeEmail = typeof email === 'string' ? email.trim().slice(0, 160) : '';
+    const safeName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : safeEmail;
+    if (!safeEmail || !safeEmail.includes('@')) {
+      res.json({ sent: false, reason: 'No email address provided.' });
+      return;
+    }
+    const result = await sendWelcomeAccountEmail(safeEmail, safeName);
+    res.json(result);
   });
 
   app.post('/api/auth/signin', (req, res) => {
@@ -227,7 +272,58 @@ async function createApp() {
         workspace,
       });
     } catch (err) {
-      res.status(401).json({ error: err instanceof Error ? err.message : 'Invalid credentials.' });
+      res.status(401).json({ error: err instanceof Error ? err.message : 'Invalid login details.' });
+    }
+  });
+
+  app.post('/api/auth/change-password', async (req, res) => {
+    const uid = requirePasswordSession(req, res);
+    if (!uid) return;
+    try {
+      const { currentPassword, newPassword } = req.body ?? {};
+      await passwordStore.changePassword(
+        uid,
+        String(currentPassword ?? ''),
+        String(newPassword ?? ''),
+      );
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to change password.' });
+    }
+  });
+
+  app.post('/api/auth/forgot-password', async (req, res) => {
+    try {
+      const { loginId } = req.body ?? {};
+      const challenge = await passwordStore.createPasswordResetChallenge(String(loginId ?? ''));
+      try {
+        await sendPasswordResetCodeEmail(challenge.email, challenge.code);
+        res.json({
+          ok: true,
+          maskedEmail: challenge.email.replace(/(^.).*(@.*$)/, '$1***$2'),
+        });
+      } catch (mailErr) {
+        await passwordStore.clearPasswordResetChallenge(String(loginId ?? ''));
+        res.status(503).json({
+          error: mailErr instanceof Error ? mailErr.message : 'Unable to send verification email right now.',
+        });
+      }
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to start password reset.' });
+    }
+  });
+
+  app.post('/api/auth/reset-password', async (req, res) => {
+    try {
+      const { loginId, code, newPassword } = req.body ?? {};
+      await passwordStore.verifyAndResetPassword(
+        String(loginId ?? ''),
+        String(code ?? ''),
+        String(newPassword ?? ''),
+      );
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to reset password.' });
     }
   });
 
@@ -244,7 +340,7 @@ async function createApp() {
       const saved = await passwordStore.saveProfile(uid, profile, Boolean(requireOnboardingFields));
       res.json(saved);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save profile.' });
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save details.' });
     }
   });
 
@@ -255,7 +351,7 @@ async function createApp() {
       const saved = await passwordStore.savePrescription(uid, req.body);
       res.json(saved);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save prescription.' });
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save explanation.' });
     }
   });
 
@@ -272,7 +368,7 @@ async function createApp() {
       );
       res.json({ ok: true });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update prescription.' });
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update record.' });
     }
   });
 
@@ -283,7 +379,7 @@ async function createApp() {
       await passwordStore.deletePrescription(uid, String(req.params.id));
       res.json({ ok: true });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to delete prescription.' });
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to delete record.' });
     }
   });
 
@@ -294,7 +390,7 @@ async function createApp() {
       const saved = await passwordStore.saveCheckup(uid, req.body);
       res.json(saved);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save checkup.' });
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save checkup report.' });
     }
   });
 
@@ -305,7 +401,7 @@ async function createApp() {
       await passwordStore.deleteCheckup(uid, String(req.params.id));
       res.json({ ok: true });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to delete checkup.' });
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to delete report.' });
     }
   });
 
@@ -334,6 +430,22 @@ async function createApp() {
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update medicine.' });
+    }
+  });
+
+  app.patch('/api/workspace/medicines/:id/calendar', async (req, res) => {
+    const uid = requirePasswordSession(req, res);
+    if (!uid) return;
+    try {
+      const { calendarEventId } = req.body ?? {};
+      await passwordStore.updateMedicineCalendarEvent(
+        uid,
+        String(req.params.id),
+        String(calendarEventId ?? ''),
+      );
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save calendar link.' });
     }
   });
 
@@ -370,14 +482,36 @@ async function createApp() {
     }
   });
 
+  app.put('/api/workspace/chats', async (req, res) => {
+    const uid = requirePasswordSession(req, res);
+    if (!uid) return;
+    try {
+      const saved = await passwordStore.saveChatThread(uid, req.body);
+      res.json(saved);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save chat.' });
+    }
+  });
+
+  app.delete('/api/workspace/chats/:id', async (req, res) => {
+    const uid = requirePasswordSession(req, res);
+    if (!uid) return;
+    try {
+      await passwordStore.deleteChatThread(uid, String(req.params.id));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to delete chat.' });
+    }
+  });
+
   // =========================================================================
-  // Resilient Gemini AI Endpoints (Retry + Fallback Model + Coalescing Cache)
+  // Resilient Gemini AI Endpoints (Simple Language, Fast Response, Bilingual)
   // =========================================================================
   app.post('/api/analyze-prescription', async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to analyze prescriptions.',
+        error: 'Gemini API key is missing on the server. Add GEMINI_API_KEY in Settings > Secrets.',
       });
       return;
     }
@@ -390,25 +524,27 @@ async function createApp() {
     }
 
     const contextNote = typeof patientContext === 'string' && patientContext.trim()
-      ? `Patient profile context: ${patientContext.trim().slice(0, 500)}`
-      : 'No additional patient profile context provided.';
+      ? `About this person: ${patientContext.trim().slice(0, 500)}`
+      : 'No extra patient background given.';
 
     const prompt = [
-      'Analyze this medical prescription or clinical checkup document image carefully.',
+      'Read this prescription or medical note image carefully and explain it in very clear, friendly, everyday words that anyone without a medical degree can easily understand.',
+      'Avoid difficult medical jargon — if a doctor word appears on the paper, explain what it means in plain words.',
       contextNote,
-      'Provide a clear, empathetic, structured clinical breakdown for the patient:',
-      '1. title: A short descriptive visit/prescription title (max 80 chars).',
-      '2. conditionName: The exact suspected or diagnosed medical problem/condition.',
-      '3. diagnosisSummary: Plain-English + clinical explanation of what happened to the patient and what the exact problem is (max 900 chars).',
-      '4. possibleCauses: 3 to 5 clear possible causes or triggers behind this condition.',
-      '5. symptomQuestions: 3 to 5 targeted follow-up questions about the patient’s current symptoms or severity to clarify care.',
-      '6. medicalGuidance: 3 to 5 concrete medical next steps (medication adherence, doctor follow-ups, diagnostic tests, red flags).',
-      '7. selfCareGuidance: 3 to 5 practical actions the patient can take from their own side (hydration, rest, nutrition, trigger avoidance) to help resolve this specific problem.',
-      '8. extractedMedicines: List every medication written on the prescription with name, dosageQuantity (e.g. "1 tablet (500 mg)"), timingSlot (strictly one of "Morning", "Afternoon", "Evening", "Night"), scheduledTime (e.g. "08:00 AM"), mealInstruction (e.g. "After breakfast"), and short notes.',
-      'Always include accurate, non-alarmist wording and remind the patient to confirm changes with their prescribing doctor.',
+      'Return JSON with:',
+      '1. title: Short simple title (e.g. "Throat & Fever Visit").',
+      '2. conditionName: Plain name of the health issue.',
+      '3. diagnosisSummary: Simple 2-4 sentence explanation of what happened and what the problem is.',
+      '4. possibleCauses: 3 to 4 simple everyday reasons this can happen.',
+      '5. preventionGuidance: 3 to 4 practical things to avoid or watch out for so the problem does not get worse.',
+      '6. medicalGuidance: 3 to 4 clear medical steps (taking medicines on time, when to check back with the doctor).',
+      '7. selfCareGuidance: 3 to 4 helpful things to do at home (warm water, rest, food habits).',
+      '8. symptomQuestions: 3 quick follow-up questions to help understand how they feel today.',
+      '9. extractedMedicines: Every medicine written on the paper with name, dosageQuantity, timingSlot ("Morning" | "Afternoon" | "Evening" | "Night"), scheduledTime ("08:00 AM"), mealInstruction ("After breakfast"), and simple notes.',
+      '10. hindiTranslation: Natural, easy-to-read Hindi (Devanagari script) translation of conditionName, diagnosisSummary, possibleCauses, preventionGuidance, medicalGuidance, and selfCareGuidance so the user can switch to Hindi seamlessly.',
     ].join('\n');
 
-    const cacheKey = hashRequestKey(['rx', imgCheck.mime, imgCheck.data, contextNote]);
+    const cacheKey = hashRequestKey(['rx-v2', imgCheck.mime, imgCheck.data, contextNote]);
 
     try {
       const parsed = await executeResilientAi({
@@ -419,7 +555,8 @@ async function createApp() {
         invokeModel: async (model) => {
           const interaction = await ai.interactions.create({
             model,
-            system_instruction: 'You are a careful clinical pharmacist and health literacy specialist translating handwritten or printed prescriptions into accurate, understandable patient guidance. Never invent medications not visible on the document.',
+            system_instruction: 'You are a warm, helpful family pharmacist who translates doctor prescriptions into simple everyday language in both English and Hindi. Never invent medicines that are not visible.',
+            generation_config: { thinking_level: 'low' },
             input: [
               {
                 type: 'image',
@@ -442,9 +579,10 @@ async function createApp() {
                   conditionName: { type: 'string' },
                   diagnosisSummary: { type: 'string' },
                   possibleCauses: { type: 'array', items: { type: 'string' } },
-                  symptomQuestions: { type: 'array', items: { type: 'string' } },
+                  preventionGuidance: { type: 'array', items: { type: 'string' } },
                   medicalGuidance: { type: 'array', items: { type: 'string' } },
                   selfCareGuidance: { type: 'array', items: { type: 'string' } },
+                  symptomQuestions: { type: 'array', items: { type: 'string' } },
                   extractedMedicines: {
                     type: 'array',
                     items: {
@@ -460,16 +598,37 @@ async function createApp() {
                       required: ['name', 'dosageQuantity', 'timingSlot', 'scheduledTime', 'mealInstruction', 'notes'],
                     },
                   },
+                  hindiTranslation: {
+                    type: 'object',
+                    properties: {
+                      conditionName: { type: 'string' },
+                      diagnosisSummary: { type: 'string' },
+                      possibleCauses: { type: 'array', items: { type: 'string' } },
+                      preventionGuidance: { type: 'array', items: { type: 'string' } },
+                      medicalGuidance: { type: 'array', items: { type: 'string' } },
+                      selfCareGuidance: { type: 'array', items: { type: 'string' } },
+                    },
+                    required: [
+                      'conditionName',
+                      'diagnosisSummary',
+                      'possibleCauses',
+                      'preventionGuidance',
+                      'medicalGuidance',
+                      'selfCareGuidance',
+                    ],
+                  },
                 },
                 required: [
                   'title',
                   'conditionName',
                   'diagnosisSummary',
                   'possibleCauses',
-                  'symptomQuestions',
+                  'preventionGuidance',
                   'medicalGuidance',
                   'selfCareGuidance',
+                  'symptomQuestions',
                   'extractedMedicines',
+                  'hindiTranslation',
                 ],
               },
             },
@@ -489,33 +648,107 @@ async function createApp() {
     }
   });
 
+  app.post('/api/prescription-qa', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is missing on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const { question, prescriptionContext, patientContext, preferredLanguage, history } = req.body ?? {};
+    if (typeof question !== 'string' || !question.trim()) {
+      res.status(400).json({ error: 'Please type a question first.' });
+      return;
+    }
+
+    const langRule = preferredLanguage === 'hi'
+      ? 'Reply clearly in simple, warm Hindi (Devanagari script).'
+      : 'Reply in the same language the user asked in (if they write in Hindi or Hinglish, reply naturally in clear Hindi; otherwise reply in simple everyday English).';
+
+    const recentTurns = Array.isArray(history)
+      ? history
+          .slice(-6)
+          .map((m: Record<string, unknown>) => `${m.role === 'user' ? 'User' : 'VelaCare'}: ${String(m.text ?? '').slice(0, 400)}`)
+          .join('\n')
+      : '';
+
+    const prompt = [
+      `Prescription summary:\n${String(prescriptionContext ?? '').slice(0, 1800)}`,
+      patientContext ? `Person profile:\n${String(patientContext).slice(0, 500)}` : '',
+      recentTurns ? `Recent conversation:\n${recentTurns}` : '',
+      `User question: ${question.trim().slice(0, 800)}`,
+      langRule,
+      'Give a practical, direct, plain-language answer in 2-5 short sentences or clean bullet points. Mention when to call a doctor if symptoms get severe.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      const parsed = await executeResilientAi({
+        limiter: aiLimiter,
+        invokeModel: async (model) => {
+          const interaction = await ai.interactions.create({
+            model,
+            system_instruction: 'You are VelaCare Medicine Explainer Assistant. Answer questions about the user’s prescription, medicines, timing, food rules, side effects, and recovery in simple, everyday language.',
+            generation_config: { thinking_level: 'low' },
+            input: prompt,
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  reply: { type: 'string' },
+                  language: { type: 'string', enum: ['en', 'hi'] },
+                },
+                required: ['reply', 'language'],
+              },
+            },
+          });
+          const rawJson = interaction.output_text?.trim();
+          if (!rawJson) {
+            throw new Error('503 Empty chat response returned.');
+          }
+          return parseJsonSafely<{ reply: string; language: 'en' | 'hi' }>(rawJson);
+        },
+      });
+      res.json(parsed);
+    } catch (err) {
+      const mapped = formatGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   app.post('/api/refine-diagnosis', async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+        error: 'Gemini API key is missing on the server. Add GEMINI_API_KEY in Settings > Secrets.',
       });
       return;
     }
 
     const { conditionName, diagnosisSummary, symptomQuestions, userAnswers, patientContext } = req.body ?? {};
     if (typeof conditionName !== 'string' || typeof userAnswers !== 'string' || !userAnswers.trim()) {
-      res.status(400).json({ error: 'Please provide your symptom answers before refining guidance.' });
+      res.status(400).json({ error: 'Please share how you feel first.' });
       return;
     }
 
     const prompt = [
       `Condition: ${conditionName.slice(0, 200)}`,
-      `Initial diagnosis summary: ${String(diagnosisSummary ?? '').slice(0, 1000)}`,
-      `Questions asked: ${Array.isArray(symptomQuestions) ? symptomQuestions.slice(0, 8).join(' | ') : ''}`,
-      `Patient answers: ${userAnswers.trim().slice(0, 1000)}`,
-      patientContext ? `Profile context: ${String(patientContext).slice(0, 400)}` : '',
-      'Based on the patient answers, provide:',
-      '1. refinedAdvice: Personalized clinical & practical next-step interpretation (max 900 chars), including any warning signs requiring prompt doctor contact.',
-      '2. updatedSelfCare: 3 targeted self-care actions adjusted for their answers.',
+      `Summary: ${String(diagnosisSummary ?? '').slice(0, 1000)}`,
+      `Questions: ${Array.isArray(symptomQuestions) ? symptomQuestions.slice(0, 8).join(' | ') : ''}`,
+      `Person answered: ${userAnswers.trim().slice(0, 1000)}`,
+      patientContext ? `Profile: ${String(patientContext).slice(0, 400)}` : '',
+      'Give easy-to-understand practical advice:',
+      '1. refinedAdvice: Plain everyday next steps based on how they feel (max 800 chars), including simple warning signs to watch for.',
+      '2. updatedSelfCare: 3 simple home care steps.',
     ].join('\n');
 
-    const cacheKey = hashRequestKey(['refine', prompt]);
+    const cacheKey = hashRequestKey(['refine-v2', prompt]);
 
     try {
       const parsed = await executeResilientAi({
@@ -526,7 +759,8 @@ async function createApp() {
         invokeModel: async (model) => {
           const interaction = await ai.interactions.create({
             model,
-            system_instruction: 'You are a calm, safety-first clinical health educator. Give clear, practical guidance tailored to reported symptoms and specify when to seek medical care.',
+            system_instruction: 'You are a caring health guide who explains next steps in plain, reassuring everyday words without medical jargon.',
+            generation_config: { thinking_level: 'low' },
             input: prompt,
             store: false,
             response_format: {
@@ -545,7 +779,7 @@ async function createApp() {
 
           const rawJson = interaction.output_text?.trim();
           if (!rawJson) {
-            throw new Error('503 Empty symptom refinement response returned.');
+            throw new Error('503 Empty response returned.');
           }
           return parseJsonSafely<Record<string, unknown>>(rawJson);
         },
@@ -561,30 +795,31 @@ async function createApp() {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+        error: 'Gemini API key is missing on the server. Add GEMINI_API_KEY in Settings > Secrets.',
       });
       return;
     }
 
-    const { imageBase64, mimeType, reportDate, title } = req.body ?? {};
-    const imgCheck = validateImagePayload(imageBase64, mimeType);
-    if (!imgCheck.ok) {
-      res.status(400).json({ error: imgCheck.error });
+    const { fileBase64, imageBase64, mimeType, reportDate, title } = req.body ?? {};
+    const payloadData = fileBase64 ?? imageBase64;
+    const fileCheck = validateCheckupFilePayload(payloadData, mimeType);
+    if (!fileCheck.ok) {
+      res.status(400).json({ error: fileCheck.error });
       return;
     }
 
     const prompt = [
-      'Extract key checkup or lab/prescription details from this medical report image so it can be compared chronologically with other reports.',
-      title ? `User provided title hint: ${String(title).slice(0, 120)}` : '',
-      reportDate ? `User provided date hint: ${String(reportDate).slice(0, 32)}` : '',
-      'Return:',
-      '- title: Short report title (e.g. "Follow-up Lipid & Glucose Panel" or "ENT Checkup Prescription").',
-      '- reportDate: Date in YYYY-MM-DD format if visible on the report, else the provided date hint or today.',
-      '- findingsSummary: Clear summary of diagnosis, symptoms, or physician assessment (max 900 chars).',
-      '- markersText: Key numeric readings, vitals, or prescription dosages found (e.g. "BP 134/86 mmHg, Fasting Glucose 118 mg/dL, HbA1c 6.4%").',
+      'Read this checkup report or prescription (PDF or photo) and turn it into a clear, simple summary that anyone can understand.',
+      title ? `Filename/hint: ${String(title).slice(0, 120)}` : '',
+      reportDate ? `Date hint: ${String(reportDate).slice(0, 32)}` : '',
+      'Return JSON with:',
+      '- title: Short plain report name (e.g. "Sugar & Blood Pressure Checkup").',
+      '- reportDate: Date in YYYY-MM-DD format shown on the report, or today if missing.',
+      '- findingsSummary: Simple everyday summary of what the report says is healthy, improved, high, or low (max 850 chars).',
+      '- markersText: Clear readings found (e.g. "BP 126/82 mmHg, Fasting Sugar 106 mg/dL, Vitamin D Normal").',
     ].join('\n');
 
-    const cacheKey = hashRequestKey(['extract-checkup', imgCheck.mime, imgCheck.data, prompt]);
+    const cacheKey = hashRequestKey(['extract-checkup-v2', fileCheck.mime, fileCheck.data, prompt]);
 
     try {
       const parsed = await executeResilientAi({
@@ -593,10 +828,15 @@ async function createApp() {
         inFlight: aiInFlight,
         limiter: aiLimiter,
         invokeModel: async (model) => {
+          const mediaPart = fileCheck.isPdf
+            ? ({ type: 'document', mime_type: 'application/pdf', data: fileCheck.data } as const)
+            : ({ type: 'image', mime_type: fileCheck.mime, data: fileCheck.data } as const);
+
           const interaction = await ai.interactions.create({
             model,
+            generation_config: { thinking_level: 'low' },
             input: [
-              { type: 'image', mime_type: imgCheck.mime, data: imgCheck.data },
+              mediaPart,
               { type: 'text', text: prompt },
             ],
             store: false,
@@ -634,38 +874,38 @@ async function createApp() {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+        error: 'Gemini API key is missing on the server. Add GEMINI_API_KEY in Settings > Secrets.',
       });
       return;
     }
 
     const { reports, patientContext } = req.body ?? {};
     if (!Array.isArray(reports) || reports.length === 0) {
-      res.status(400).json({ error: 'Upload or select at least one checkup report to analyze trends.' });
+      res.status(400).json({ error: 'Upload at least one checkup report first.' });
       return;
     }
 
     const serializedReports = reports
       .slice(0, 20)
       .map((r: Record<string, unknown>, idx: number) => (
-        `Report ${idx + 1} (${String(r.reportDate ?? 'Unknown date')}): ${String(r.title ?? 'Checkup')}\nFindings: ${String(r.findingsSummary ?? '').slice(0, 800)}\nMarkers/Vitals: ${String(r.markersText ?? '').slice(0, 600)}`
+        `Report ${idx + 1} (${String(r.reportDate ?? 'Unknown date')}): ${String(r.title ?? 'Checkup')}\nWhat it showed: ${String(r.findingsSummary ?? '').slice(0, 800)}\nReadings: ${String(r.markersText ?? '').slice(0, 600)}`
       ))
       .join('\n\n');
 
     const prompt = [
-      'Compare these chronological checkup prescriptions and medical reports up to the latest date.',
-      patientContext ? `Patient context: ${String(patientContext).slice(0, 400)}` : '',
+      'Look at these checkup reports from earliest to latest and explain in simple, everyday words how the person is doing.',
+      patientContext ? `Person profile: ${String(patientContext).slice(0, 400)}` : '',
       serializedReports,
-      'Determine:',
-      '1. overallStatus: Strictly one of "Improving", "Stable", or "Needs Attention".',
-      '2. headline: Concise 1-sentence conclusion about whether the underlying health problem is resolving or needs attention.',
-      '3. summary: Clear comparison across the timeline explaining what improved, stayed elevated, or dropped.',
-      '4. markerDeltas: Specific readings, vitals, or clinical indicators showing previousValue, latestValue, direction ("High", "Low", or "Normal"), and brief interpretation.',
-      '5. medicalSuggestions: 3 to 5 clear medical follow-up questions or actions to review with a doctor.',
-      '6. selfCareSuggestions: 3 to 5 concrete daily habits to help stabilize or resolve remaining high/low indicators.',
+      'Explain clearly without difficult medical jargon:',
+      '1. overallStatus: "Improving", "Stable", or "Needs Attention".',
+      '2. headline: One clear everyday sentence telling them if things are getting better, staying steady, or need care.',
+      '3. summary: Short plain summary of what improved and what is still a bit high or low.',
+      '4. markerDeltas: List each test/reading with marker name, previousValue, latestValue, direction ("High" | "Low" | "Normal"), and a simple 1-line meaning.',
+      '5. medicalSuggestions: 3 to 4 plain questions or checks to ask their doctor next.',
+      '6. selfCareSuggestions: 3 to 4 simple daily habits (food, water, sleep, movement) that help improve these readings.',
     ].join('\n\n');
 
-    const cacheKey = hashRequestKey(['trends', prompt]);
+    const cacheKey = hashRequestKey(['trends-v2', prompt]);
 
     try {
       const parsed = await executeResilientAi({
@@ -676,7 +916,8 @@ async function createApp() {
         invokeModel: async (model) => {
           const interaction = await ai.interactions.create({
             model,
-            system_instruction: 'You are a meticulous clinical trend analyst helping patients understand longitudinal checkup progress across multiple dates.',
+            system_instruction: 'You explain medical report progress over time in simple, friendly everyday English so anyone can understand what is higher, lower, or getting better.',
+            generation_config: { thinking_level: 'low' },
             input: prompt,
             store: false,
             response_format: {
@@ -731,7 +972,85 @@ async function createApp() {
     }
   });
 
-  // Global Express JSON error middleware so malformed payloads never crash the process
+  app.post('/api/vc-chat', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is missing on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const { message, healthContext, history, preferredLanguage } = req.body ?? {};
+    if (typeof message !== 'string' || !message.trim()) {
+      res.status(400).json({ error: 'Please type a message for VelaCare Bot.' });
+      return;
+    }
+
+    const conversationTurns = Array.isArray(history)
+      ? history
+          .slice(-10)
+          .map((m: Record<string, unknown>) => `${m.role === 'user' ? 'User' : 'VelaCare Bot'}: ${String(m.text ?? '').slice(0, 600)}`)
+          .join('\n')
+      : '';
+
+    const languageDirective = preferredLanguage === 'hi'
+      ? 'Respond in simple, clear Hindi (Devanagari script).'
+      : preferredLanguage === 'en'
+        ? 'Respond in simple, everyday English.'
+        : 'Respond in the exact language the user used (clear Hindi if they wrote in Hindi/Hinglish, or simple everyday English otherwise).';
+
+    const prompt = [
+      healthContext
+        ? `User's complete VelaCare health context (Health ID, current medicines, past prescriptions, and checkup reports):\n${String(healthContext).slice(0, 4500)}`
+        : 'No saved health records provided yet.',
+      conversationTurns ? `Chat history so far:\n${conversationTurns}` : '',
+      `User asks: ${message.trim().slice(0, 1200)}`,
+      languageDirective,
+      'Answer directly and accurately using real-life practical guidance tailored to their actual reports, prescriptions, and medicines when relevant. Keep your explanation clear, warm, and jargon-free.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      const parsed = await executeResilientAi({
+        limiter: aiLimiter,
+        invokeModel: async (model) => {
+          const interaction = await ai.interactions.create({
+            model,
+            system_instruction: 'You are VelaCare Bot, a knowledgeable, calm, practical everyday health companion. You have read-only access to the user’s saved Health ID, current medicines, saved prescriptions, and checkup reports. Answer any question honestly with real-life practical steps, plain everyday words, and clear safety reminders to consult their doctor for prescriptions or urgent red flags.',
+            generation_config: { thinking_level: 'low' },
+            input: prompt,
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  reply: { type: 'string' },
+                  language: { type: 'string', enum: ['en', 'hi'] },
+                  suggestedTitle: { type: 'string' },
+                },
+                required: ['reply', 'language', 'suggestedTitle'],
+              },
+            },
+          });
+
+          const rawJson = interaction.output_text?.trim();
+          if (!rawJson) {
+            throw new Error('503 Empty chat response returned.');
+          }
+          return parseJsonSafely<{ reply: string; language: 'en' | 'hi'; suggestedTitle: string }>(rawJson);
+        },
+      });
+      res.json(parsed);
+    } catch (err) {
+      const mapped = formatGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     console.error('Unhandled request error:', err);
     if (!res.headersSent) {

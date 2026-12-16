@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, LogOut, Save, ShieldCheck } from 'lucide-react';
+import { CalendarCheck2, CheckCircle2, KeyRound, LogOut, Save, ShieldCheck } from 'lucide-react';
 import type { UserProfile } from '../types/health';
 import { VALID_BLOOD_GROUPS } from '../utils/validation';
+import { changePasswordApi } from '../lib/passwordAuth';
 
 interface PreferencesViewProps {
   profile: UserProfile;
   isDemoMode: boolean;
+  isPasswordAccount: boolean;
+  isGoogleUser: boolean;
+  calendarConnected: boolean;
+  onConnectCalendar: () => Promise<string | null>;
   onSaveProfile: (updated: UserProfile) => Promise<void>;
   onSignOut: () => Promise<void>;
   onUpgradeToGoogleSignIn: () => Promise<void>;
@@ -14,6 +19,10 @@ interface PreferencesViewProps {
 export const PreferencesView: React.FC<PreferencesViewProps> = ({
   profile,
   isDemoMode,
+  isPasswordAccount,
+  isGoogleUser,
+  calendarConnected,
+  onConnectCalendar,
   onSaveProfile,
   onSignOut,
   onUpgradeToGoogleSignIn,
@@ -35,6 +44,14 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
   const [savedOk, setSavedOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwdSaving, setPwdSaving] = useState(false);
+  const [pwdSuccess, setPwdSuccess] = useState<string | null>(null);
+  const [pwdError, setPwdError] = useState<string | null>(null);
+  const [calendarMsg, setCalendarMsg] = useState<string | null>(null);
+
   useEffect(() => {
     setFirstName(profile.firstName || profile.preferredName || '');
     setSurname(profile.surname || '');
@@ -55,7 +72,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
     setError(null);
     setSavedOk(false);
     if (!firstName.trim() || !preferredName.trim()) {
-      setError('First name and greeting name cannot be empty.');
+      setError('First name and display name cannot be empty.');
       return;
     }
     setSaving(true);
@@ -84,15 +101,42 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
     }
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdError(null);
+    setPwdSuccess(null);
+
+    if (newPassword.length < 6) {
+      setPwdError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwdError('New passwords do not match.');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await changePasswordApi(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwdSuccess('Your password has been updated.');
+    } catch (err) {
+      setPwdError(err instanceof Error ? err.message : 'Could not change password.');
+    } finally {
+      setPwdSaving(false);
+    }
+  };
+
   return (
     <div className="max-w-3xl space-y-6">
-      <section className="bg-[#0F4C45] text-white rounded-2xl p-6 lg:p-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <section className="glass-panel rounded-3xl p-6 lg:p-7 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold">Health ID &amp; Preferences</h1>
-          <p className="text-sm text-[#D6EEEA] mt-1">
+          <h1 className="text-2xl font-bold text-[#102421]">Your Health ID &amp; Settings</h1>
+          <p className="text-sm text-[#47605C] mt-1">
             {isDemoMode
-              ? 'Demo workspace (saved locally in this browser).'
-              : `Signed in as ${profile.email || 'Authenticated User'} · Synced to your private cloud account.`}
+              ? 'Demo mode (saved in this browser).'
+              : `Signed in as ${profile.email || 'Account Holder'} · Saved privately to your account.`}
           </p>
         </div>
 
@@ -101,7 +145,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
             <button
               type="button"
               onClick={onUpgradeToGoogleSignIn}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-[#0F4C45] text-xs font-semibold hover:bg-[#ECFDF5] cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#0D625B] cursor-pointer whitespace-nowrap"
             >
               <ShieldCheck className="w-4 h-4" />
               Sign in with Google
@@ -110,7 +154,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
           <button
             type="button"
             onClick={onSignOut}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 border border-white/25 text-white text-xs font-medium hover:bg-white/20 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/85 border border-white text-[#102421] text-xs font-semibold hover:bg-white cursor-pointer whitespace-nowrap"
           >
             <LogOut className="w-4 h-4" />
             {isDemoMode ? 'Exit Demo' : 'Sign Out'}
@@ -118,11 +162,41 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
         </div>
       </section>
 
-      <section className="bg-white border border-[#DCE5E2] rounded-2xl p-6 lg:p-8">
+      {isGoogleUser && (
+        <section className="glass-panel rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-[#102421]">Google Calendar Medicine Alerts</h2>
+            <p className="text-xs text-[#47605C] mt-1">
+              {calendarConnected
+                ? 'Connected — new medicine reminders can be added directly with 10-minute and 5-minute alerts.'
+                : 'Connect your Google Calendar once for this session to add daily medicine alerts.'}
+            </p>
+            {calendarMsg && <p className="text-xs text-[#0F766E] mt-1">{calendarMsg}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              void onConnectCalendar()
+                .then(() => setCalendarMsg('Google Calendar connected for this session.'))
+                .catch((err) => setCalendarMsg(err instanceof Error ? err.message : 'Unable to connect Google Calendar.'))
+            }
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+              calendarConnected
+                ? 'bg-[#ECFDF5] border border-[#BBF7D0] text-[#15803D]'
+                : 'bg-[#4338CA] text-white hover:bg-[#3730A3]'
+            }`}
+          >
+            <CalendarCheck2 className="w-4 h-4" />
+            {calendarConnected ? 'Calendar Connected' : 'Connect Google Calendar'}
+          </button>
+        </section>
+      )}
+
+      <section className="glass-panel rounded-3xl p-6 lg:p-7">
         <form onSubmit={handleSubmit} className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="pref-first-name" className="block text-xs font-medium text-[#4E615D] mb-1">
+              <label htmlFor="pref-first-name" className="block text-xs font-medium text-[#47605C] mb-1">
                 First Name
               </label>
               <input
@@ -131,13 +205,13 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
                 value={firstName}
                 onChange={(e) => setFirstName(e.target.value)}
                 maxLength={60}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
               />
             </div>
 
             <div>
-              <label htmlFor="pref-surname" className="block text-xs font-medium text-[#4E615D] mb-1">
-                Surname
+              <label htmlFor="pref-surname" className="block text-xs font-medium text-[#47605C] mb-1">
+                Last Name / Surname
               </label>
               <input
                 id="pref-surname"
@@ -145,14 +219,14 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
                 value={surname}
                 onChange={(e) => setSurname(e.target.value)}
                 maxLength={60}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="pref-name" className="block text-xs font-medium text-[#4E615D] mb-1">
-              Preferred Name (Shown on Home Greeting)
+            <label htmlFor="pref-name" className="block text-xs font-medium text-[#47605C] mb-1">
+              Name Shown on Home Greeting
             </label>
             <input
               id="pref-name"
@@ -160,13 +234,13 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
               value={preferredName}
               onChange={(e) => setPreferredName(e.target.value)}
               maxLength={80}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label htmlFor="pref-age" className="block text-xs font-medium text-[#4E615D] mb-1">
+              <label htmlFor="pref-age" className="block text-xs font-medium text-[#47605C] mb-1">
                 Age
               </label>
               <input
@@ -176,12 +250,12 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
                 onChange={(e) => setAge(e.target.value)}
                 maxLength={12}
                 placeholder="e.g., 34"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320] font-mono tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421] font-mono tabular-nums"
               />
             </div>
 
             <div>
-              <label htmlFor="pref-dob" className="block text-xs font-medium text-[#4E615D] mb-1">
+              <label htmlFor="pref-dob" className="block text-xs font-medium text-[#47605C] mb-1">
                 Date of Birth
               </label>
               <input
@@ -189,19 +263,19 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
                 type="date"
                 value={dob}
                 onChange={(e) => setDob(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320] font-mono tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421] font-mono tabular-nums"
               />
             </div>
 
             <div>
-              <label htmlFor="pref-blood" className="block text-xs font-medium text-[#4E615D] mb-1">
+              <label htmlFor="pref-blood" className="block text-xs font-medium text-[#47605C] mb-1">
                 Blood Group
               </label>
               <select
                 id="pref-blood"
                 value={bloodGroup}
                 onChange={(e) => setBloodGroup(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320] bg-white"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
               >
                 <option value="">Select</option>
                 {VALID_BLOOD_GROUPS.map((bg) => (
@@ -213,7 +287,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="pref-weight" className="block text-xs font-medium text-[#4E615D] mb-1">
+              <label htmlFor="pref-weight" className="block text-xs font-medium text-[#47605C] mb-1">
                 Weight
               </label>
               <input
@@ -223,12 +297,12 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
                 onChange={(e) => setWeight(e.target.value)}
                 maxLength={24}
                 placeholder="e.g., 68 kg"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
               />
             </div>
 
             <div>
-              <label htmlFor="pref-height" className="block text-xs font-medium text-[#4E615D] mb-1">
+              <label htmlFor="pref-height" className="block text-xs font-medium text-[#47605C] mb-1">
                 Height
               </label>
               <input
@@ -238,14 +312,14 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
                 onChange={(e) => setHeight(e.target.value)}
                 maxLength={24}
                 placeholder="e.g., 174 cm"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="pref-symptoms" className="block text-xs font-medium text-[#4E615D] mb-1">
-              Current Symptoms
+            <label htmlFor="pref-symptoms" className="block text-xs font-medium text-[#47605C] mb-1">
+              How You Are Feeling Right Now
             </label>
             <textarea
               id="pref-symptoms"
@@ -253,14 +327,14 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
               value={symptoms}
               onChange={(e) => setSymptoms(e.target.value)}
               maxLength={400}
-              placeholder="e.g., Occasional cough or fatigue"
-              className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
+              placeholder="e.g., Light cough or tiredness"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
             />
           </div>
 
           <div>
-            <label htmlFor="pref-allergies" className="block text-xs font-medium text-[#4E615D] mb-1">
-              Known Drug or Food Allergies
+            <label htmlFor="pref-allergies" className="block text-xs font-medium text-[#47605C] mb-1">
+              Medicine or Food Allergies
             </label>
             <input
               id="pref-allergies"
@@ -268,14 +342,14 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
               value={allergies}
               onChange={(e) => setAllergies(e.target.value)}
               maxLength={300}
-              placeholder="e.g., Penicillin, Sulfa drugs"
-              className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
+              placeholder="e.g., Penicillin, peanuts"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
             />
           </div>
 
           <div>
-            <label htmlFor="pref-conditions" className="block text-xs font-medium text-[#4E615D] mb-1">
-              Ongoing Conditions or Health Focus
+            <label htmlFor="pref-conditions" className="block text-xs font-medium text-[#47605C] mb-1">
+              Health Focus or Ongoing Issues
             </label>
             <input
               id="pref-conditions"
@@ -283,13 +357,13 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
               value={conditions}
               onChange={(e) => setConditions(e.target.value)}
               maxLength={300}
-              placeholder="e.g., Seasonal sinusitis, mild asthma"
-              className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
+              placeholder="e.g., Seasonal cold, mild asthma"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
             />
           </div>
 
           <div>
-            <label htmlFor="pref-sos" className="block text-xs font-medium text-[#4E615D] mb-1">
+            <label htmlFor="pref-sos" className="block text-xs font-medium text-[#47605C] mb-1">
               Default Emergency SOS Note
             </label>
             <textarea
@@ -298,32 +372,104 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({
               value={sosNote}
               onChange={(e) => setSosNote(e.target.value)}
               maxLength={300}
-              placeholder="Extra note included whenever you send an SOS message."
-              className="w-full px-3.5 py-2.5 rounded-lg border border-[#CBD5E1] text-sm text-[#132320]"
+              placeholder="Extra note sent along with SOS messages."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
             />
           </div>
 
-          {error && (
-            <p role="alert" className="text-xs text-[#B91C1C]">{error}</p>
-          )}
+          {error && <p role="alert" className="text-xs text-[#B91C1C]">{error}</p>}
 
           {savedOk && (
-            <div role="status" className="p-3 rounded-lg bg-[#ECFDF5] border border-[#BBF7D0] text-xs text-[#15803D] flex items-center gap-2">
+            <div role="status" className="p-3 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-xs text-[#15803D] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4" />
-              <span>Preferences saved. Your home greeting and health summary have been updated.</span>
+              <span>Saved! Your Health Home and bot context have been updated.</span>
             </div>
           )}
 
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0F766E] text-white text-sm font-medium hover:bg-[#115E59] disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#0D625B] disabled:opacity-50 cursor-pointer"
           >
             <Save className="w-4 h-4" />
-            {saving ? 'Saving...' : 'Save Preferences'}
+            {saving ? 'Saving...' : 'Save Changes'}
           </button>
         </form>
       </section>
+
+      {isPasswordAccount && !isDemoMode && (
+        <section className="glass-panel rounded-3xl p-6 lg:p-7">
+          <div className="flex items-center gap-2 pb-4 border-b border-white/75">
+            <KeyRound className="w-4 h-4 text-[#0F766E]" />
+            <h2 className="text-base font-semibold text-[#102421]">Change Account Password</h2>
+          </div>
+
+          <form onSubmit={handleChangePassword} className="mt-4 space-y-4">
+            <div>
+              <label htmlFor="pref-cur-pwd" className="block text-xs font-medium text-[#47605C] mb-1">
+                Current Password
+              </label>
+              <input
+                id="pref-cur-pwd"
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="pref-new-pwd" className="block text-xs font-medium text-[#47605C] mb-1">
+                  New Password (min 6 characters)
+                </label>
+                <input
+                  id="pref-new-pwd"
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                  minLength={6}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="pref-confirm-pwd" className="block text-xs font-medium text-[#47605C] mb-1">
+                  Confirm New Password
+                </label>
+                <input
+                  id="pref-confirm-pwd"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                  minLength={6}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/85 border border-white text-sm text-[#102421]"
+                />
+              </div>
+            </div>
+
+            {pwdError && <p role="alert" className="text-xs text-[#B91C1C]">{pwdError}</p>}
+            {pwdSuccess && (
+              <div role="status" className="p-3 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-xs text-[#15803D] flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{pwdSuccess}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={pwdSaving}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#4338CA] text-white text-sm font-semibold hover:bg-[#3730A3] disabled:opacity-50 cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+              {pwdSaving ? 'Updating Password...' : 'Update Password'}
+            </button>
+          </form>
+        </section>
+      )}
     </div>
   );
 };

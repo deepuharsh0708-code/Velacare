@@ -1,6 +1,13 @@
 export type TimingSlot = 'Morning' | 'Afternoon' | 'Evening' | 'Night';
 export type PrescriptionStatus = 'active' | 'monitoring' | 'resolved';
-export type AppTab = 'overview' | 'scanner' | 'trends' | 'medicines' | 'care' | 'preferences';
+export type AppTab =
+  | 'home'
+  | 'vcbo'
+  | 'scanner'
+  | 'trends'
+  | 'medicines'
+  | 'care'
+  | 'preferences';
 
 export interface UserProfile {
   uid: string;
@@ -30,6 +37,15 @@ export interface ExtractedMedicineDraft {
   notes: string;
 }
 
+export interface PrescriptionHindiTranslation {
+  conditionName: string;
+  diagnosisSummary: string;
+  possibleCauses: string[];
+  preventionGuidance: string[];
+  medicalGuidance: string[];
+  selfCareGuidance: string[];
+}
+
 export interface PrescriptionRecord {
   id: string;
   ownerId: string;
@@ -38,6 +54,7 @@ export interface PrescriptionRecord {
   conditionName: string;
   diagnosisSummary: string;
   possibleCauses: string[];
+  preventionGuidance?: string[];
   medicalGuidance: string[];
   selfCareGuidance: string[];
   symptomQuestions: string[];
@@ -45,6 +62,7 @@ export interface PrescriptionRecord {
   refinedAdvice: string;
   status: PrescriptionStatus;
   extractedMedicines?: ExtractedMedicineDraft[];
+  hindiTranslation?: PrescriptionHindiTranslation;
   createdAt?: string;
 }
 
@@ -86,6 +104,7 @@ export interface MedicineItem {
   notes: string;
   takenToday: boolean;
   lastTakenDate: string;
+  calendarEventId?: string;
   createdAt?: string;
 }
 
@@ -97,5 +116,22 @@ export interface CareContact {
   phone: string;
   notes: string;
   isPrimary: boolean;
+  createdAt?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: string;
+  language?: 'en' | 'hi';
+}
+
+export interface ChatThread {
+  id: string;
+  ownerId: string;
+  title: string;
+  updatedAt: string;
+  messages: ChatMessage[];
   createdAt?: string;
 }

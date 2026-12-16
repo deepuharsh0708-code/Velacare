@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import type {
   CareContact,
+  ChatThread,
   CheckupReport,
   MedicineItem,
   PrescriptionRecord,
@@ -12,6 +13,7 @@ import {
   clampStr,
   isValidDocumentId,
   validateCareContactPayload,
+  validateChatThreadPayload,
   validateCheckupPayload,
   validateMedicinePayload,
   validatePrescriptionPayload,
@@ -20,11 +22,20 @@ import {
 
 export interface StoredAccount {
   uid: string;
-  loginId: string; // normalized lowercase email or username
+  loginId: string;
   displayLogin: string;
   salt: string;
   passwordHash: string;
   createdAt: string;
+}
+
+export interface PasswordResetChallenge {
+  loginId: string;
+  email: string;
+  salt: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
 }
 
 export interface UserWorkspaceData {
@@ -33,15 +44,17 @@ export interface UserWorkspaceData {
   checkups: CheckupReport[];
   medicines: MedicineItem[];
   careContacts: CareContact[];
+  chats: ChatThread[];
 }
 
 interface StoreFileShape {
   accountsByLogin: Record<string, StoredAccount>;
   workspacesByUid: Record<string, UserWorkspaceData>;
+  resetChallenges?: Record<string, PasswordResetChallenge>;
 }
 
 const DEFAULT_DATA_DIR = path.resolve(process.cwd(), '.data');
-const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
+const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 export const SESSION_COOKIE_NAME = 'velacare_pwd_session';
 
 export class PasswordWorkspaceStore {
@@ -79,12 +92,13 @@ export class PasswordWorkspaceStore {
         return {
           accountsByLogin: parsed.accountsByLogin ?? {},
           workspacesByUid: parsed.workspacesByUid ?? {},
+          resetChallenges: parsed.resetChallenges ?? {},
         };
       }
     } catch {
-      // fall through to clean store
+      // ignore corrupt disk snapshot and start fresh
     }
-    return { accountsByLogin: {}, workspacesByUid: {} };
+    return { accountsByLogin: {}, workspacesByUid: {}, resetChallenges: {} };
   }
 
   private persist(): Promise<void> {
@@ -106,6 +120,10 @@ export class PasswordWorkspaceStore {
     const expected = Buffer.from(expectedHash, 'hex');
     if (actual.length !== expected.length) return false;
     return crypto.timingSafeEqual(actual, expected);
+  }
+
+  private hashResetCode(code: string, salt: string): string {
+    return crypto.createHash('sha256').update(`${code}:${salt}`).digest('hex');
   }
 
   createSessionToken(uid: string): string {
@@ -150,7 +168,6 @@ export class PasswordWorkspaceStore {
     const uid = `pwd_${crypto.randomBytes(12).toString('hex')}`;
     const salt = crypto.randomBytes(16).toString('hex');
     const passwordHash = this.hashPassword(password, salt);
-
     const defaultFirst = (displayLogin.split('@')[0] || 'Friend').replace(/[^a-zA-Z0-9 _-]/g, '').slice(0, 60) || 'Friend';
 
     const account: StoredAccount = {
@@ -185,6 +202,7 @@ export class PasswordWorkspaceStore {
       checkups: [],
       medicines: [],
       careContacts: [],
+      chats: [],
     };
 
     await this.persist();
@@ -208,6 +226,99 @@ export class PasswordWorkspaceStore {
     };
   }
 
+  async changePassword(uid: string, currentPassword: string, newPassword: string): Promise<void> {
+    const account = Object.values(this.data.accountsByLogin).find((acc) => acc.uid === uid);
+    if (!account) {
+      throw new Error('Password change is only available for password-authenticated accounts.');
+    }
+    if (!this.verifyPassword(currentPassword, account.salt, account.passwordHash)) {
+      throw new Error('Your current password is incorrect.');
+    }
+    if (!newPassword || newPassword.length < 6 || newPassword.length > 128) {
+      throw new Error('New password must be between 6 and 128 characters.');
+    }
+    const nextSalt = crypto.randomBytes(16).toString('hex');
+    account.salt = nextSalt;
+    account.passwordHash = this.hashPassword(newPassword, nextSalt);
+    await this.persist();
+  }
+
+  async createPasswordResetChallenge(rawLoginId: string): Promise<{ email: string; code: string }> {
+    const loginId = clampStr(rawLoginId, 160).toLowerCase();
+    const account = this.data.accountsByLogin[loginId];
+    if (!account) {
+      throw new Error('No password account matches this email or login ID.');
+    }
+    const targetEmail = account.displayLogin.includes('@')
+      ? account.displayLogin
+      : this.data.workspacesByUid[account.uid]?.profile.email || '';
+    if (!targetEmail.includes('@')) {
+      throw new Error('This login ID does not have an email address linked for verification.');
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const salt = crypto.randomBytes(16).toString('hex');
+    if (!this.data.resetChallenges) this.data.resetChallenges = {};
+    this.data.resetChallenges[loginId] = {
+      loginId,
+      email: targetEmail,
+      salt,
+      codeHash: this.hashResetCode(code, salt),
+      expiresAt: Date.now() + 15 * 60 * 1000,
+      attempts: 0,
+    };
+    await this.persist();
+    return { email: targetEmail, code };
+  }
+
+  async clearPasswordResetChallenge(rawLoginId: string): Promise<void> {
+    const loginId = clampStr(rawLoginId, 160).toLowerCase();
+    if (this.data.resetChallenges?.[loginId]) {
+      delete this.data.resetChallenges[loginId];
+      await this.persist();
+    }
+  }
+
+  async verifyAndResetPassword(
+    rawLoginId: string,
+    code: string,
+    newPassword: string,
+  ): Promise<void> {
+    const loginId = clampStr(rawLoginId, 160).toLowerCase();
+    const challenge = this.data.resetChallenges?.[loginId];
+    if (!challenge || challenge.expiresAt <= Date.now()) {
+      throw new Error('Verification code is missing or expired. Request a new code.');
+    }
+    if (challenge.attempts >= 5) {
+      delete this.data.resetChallenges![loginId];
+      await this.persist();
+      throw new Error('Too many incorrect code attempts. Request a new verification code.');
+    }
+
+    const cleanedCode = clampStr(code, 16);
+    const actualHash = Buffer.from(this.hashResetCode(cleanedCode, challenge.salt), 'hex');
+    const expectedHash = Buffer.from(challenge.codeHash, 'hex');
+    if (actualHash.length !== expectedHash.length || !crypto.timingSafeEqual(actualHash, expectedHash)) {
+      challenge.attempts += 1;
+      await this.persist();
+      throw new Error('Incorrect verification code. Please check your email and try again.');
+    }
+
+    if (!newPassword || newPassword.length < 6 || newPassword.length > 128) {
+      throw new Error('New password must be between 6 and 128 characters.');
+    }
+
+    const account = this.data.accountsByLogin[loginId];
+    if (!account) {
+      throw new Error('Account no longer exists.');
+    }
+    const nextSalt = crypto.randomBytes(16).toString('hex');
+    account.salt = nextSalt;
+    account.passwordHash = this.hashPassword(newPassword, nextSalt);
+    delete this.data.resetChallenges![loginId];
+    await this.persist();
+  }
+
   getWorkspace(uid: string): UserWorkspaceData {
     const ws = this.data.workspacesByUid[uid];
     if (!ws) throw new Error('Account workspace not found.');
@@ -217,6 +328,7 @@ export class PasswordWorkspaceStore {
       checkups: [...ws.checkups].sort((a, b) => a.reportDate.localeCompare(b.reportDate)),
       medicines: [...ws.medicines],
       careContacts: [...ws.careContacts],
+      chats: [...(ws.chats ?? [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     };
   }
 
@@ -240,9 +352,12 @@ export class PasswordWorkspaceStore {
     if (!ws) throw new Error('Account workspace not found.');
     const validated = validatePrescriptionPayload({ ...record, ownerId: uid });
     if (!validated.ok) throw new Error(validated.error);
-    const saved = {
+    const saved: PrescriptionRecord = {
       ...validated.data,
-      extractedMedicines: Array.isArray(record.extractedMedicines) ? record.extractedMedicines : [],
+      ...(Array.isArray(record.extractedMedicines) && record.extractedMedicines.length > 0
+        ? { extractedMedicines: record.extractedMedicines }
+        : {}),
+      ...(record.hindiTranslation ? { hindiTranslation: record.hindiTranslation } : {}),
     };
     ws.prescriptions = [saved, ...ws.prescriptions.filter((p) => p.id !== saved.id)].slice(0, 50);
     await this.persist();
@@ -312,6 +427,15 @@ export class PasswordWorkspaceStore {
     await this.persist();
   }
 
+  async updateMedicineCalendarEvent(uid: string, id: string, calendarEventId: string): Promise<void> {
+    const ws = this.data.workspacesByUid[uid];
+    if (!ws) throw new Error('Account workspace not found.');
+    ws.medicines = ws.medicines.map((m) =>
+      m.id === id ? { ...m, calendarEventId: clampStr(calendarEventId, 160) } : m,
+    );
+    await this.persist();
+  }
+
   async deleteMedicine(uid: string, id: string): Promise<void> {
     const ws = this.data.workspacesByUid[uid];
     if (!ws) throw new Error('Account workspace not found.');
@@ -333,6 +457,24 @@ export class PasswordWorkspaceStore {
     const ws = this.data.workspacesByUid[uid];
     if (!ws) throw new Error('Account workspace not found.');
     ws.careContacts = ws.careContacts.filter((c) => c.id !== id);
+    await this.persist();
+  }
+
+  async saveChatThread(uid: string, thread: ChatThread): Promise<ChatThread> {
+    const ws = this.data.workspacesByUid[uid];
+    if (!ws) throw new Error('Account workspace not found.');
+    const validated = validateChatThreadPayload({ ...thread, ownerId: uid });
+    if (!validated.ok) throw new Error(validated.error);
+    if (!ws.chats) ws.chats = [];
+    ws.chats = [validated.data, ...ws.chats.filter((c) => c.id !== validated.data.id)].slice(0, 30);
+    await this.persist();
+    return validated.data;
+  }
+
+  async deleteChatThread(uid: string, id: string): Promise<void> {
+    const ws = this.data.workspacesByUid[uid];
+    if (!ws) throw new Error('Account workspace not found.');
+    ws.chats = (ws.chats ?? []).filter((c) => c.id !== id);
     await this.persist();
   }
 }

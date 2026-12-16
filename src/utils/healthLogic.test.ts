@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildHealthProgressSeries,
+  buildHealthStatusPieData,
   buildSosMessage,
   computeMedicineProgress,
   groupMedicinesBySlot,
+  parseTimeStringTo24Hour,
   sanitizeSmsHref,
   sanitizeTelHref,
   sortCheckupsChronologically,
@@ -45,7 +48,7 @@ const sampleMedicines: MedicineItem[] = [
     mealInstruction: 'With food',
     notes: 'Complete 7-day course',
     takenToday: true,
-    lastTakenDate: '2026-12-14', // yesterday -> should NOT count for 2026-12-15
+    lastTakenDate: '2026-12-14',
   },
 ];
 
@@ -74,6 +77,28 @@ test('sortCheckupsChronologically orders reports ascending by date', () => {
   const sorted = sortCheckupsChronologically(reports);
   assert.equal(sorted[0].id, 'c1');
   assert.equal(sorted[1].id, 'c2');
+});
+
+test('parseTimeStringTo24Hour converts 12h and 24h strings reliably', () => {
+  const pm = parseTimeStringTo24Hour('08:30 PM');
+  assert.equal(pm.hours, 20);
+  assert.equal(pm.minutes, 30);
+  assert.equal(pm.time24, '20:30');
+
+  const am = parseTimeStringTo24Hour('07:15');
+  assert.equal(am.time12, '07:15 AM');
+});
+
+test('buildHealthStatusPieData and buildHealthProgressSeries reflect checkup changes dynamically', () => {
+  const reports: CheckupReport[] = [
+    { id: 'c1', ownerId: 'u1', title: 'Oct Checkup', reportDate: '2026-10-01', findingsSummary: 'High inflammation', markersText: 'CRP High, Vitamin D Low' },
+    { id: 'c2', ownerId: 'u1', title: 'Dec Checkup', reportDate: '2026-12-12', findingsSummary: 'Normal healthy recovery', markersText: 'CRP Normal, Vitamin D Normal' },
+  ];
+  const pie = buildHealthStatusPieData(reports, [], null);
+  assert.ok(pie.length >= 2);
+  const series = buildHealthProgressSeries(reports, []);
+  assert.equal(series.length, 2);
+  assert.ok(series[1].wellnessScore > series[0].wellnessScore);
 });
 
 test('sanitizeTelHref and sanitizeSmsHref produce safe dialer/message URIs', () => {

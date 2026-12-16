@@ -1,5 +1,6 @@
 import type {
   CareContact,
+  ChatThread,
   CheckupReport,
   MedicineItem,
   PrescriptionRecord,
@@ -12,12 +13,15 @@ export interface ServerWorkspaceData {
   checkups: CheckupReport[];
   medicines: MedicineItem[];
   careContacts: CareContact[];
+  chats: ChatThread[];
 }
 
 export interface ServerAuthResponse {
   uid: string;
   email: string;
   workspace: ServerWorkspaceData;
+  welcomeEmailSent?: boolean;
+  welcomeEmailNote?: string;
 }
 
 export interface ServerSessionResponse {
@@ -69,6 +73,46 @@ export async function signInWithPasswordApi(
   return apiRequest<ServerAuthResponse>('/api/auth/signin', {
     method: 'POST',
     body: JSON.stringify({ loginId, password }),
+  });
+}
+
+export async function sendWelcomeEmailApi(
+  email: string,
+  name: string,
+): Promise<{ sent: boolean; reason?: string }> {
+  return apiRequest<{ sent: boolean; reason?: string }>('/api/auth/welcome-email', {
+    method: 'POST',
+    body: JSON.stringify({ email, name }),
+  });
+}
+
+export async function changePasswordApi(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await apiRequest<{ ok: boolean }>('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+export async function forgotPasswordApi(
+  loginId: string,
+): Promise<{ ok: boolean; maskedEmail: string }> {
+  return apiRequest<{ ok: boolean; maskedEmail: string }>('/api/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ loginId }),
+  });
+}
+
+export async function resetPasswordApi(
+  loginId: string,
+  code: string,
+  newPassword: string,
+): Promise<void> {
+  await apiRequest<{ ok: boolean }>('/api/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ loginId, code, newPassword }),
   });
 }
 
@@ -143,6 +187,16 @@ export async function togglePasswordMedicine(
   });
 }
 
+export async function updatePasswordMedicineCalendar(
+  id: string,
+  calendarEventId: string,
+): Promise<void> {
+  await apiRequest<{ ok: boolean }>(`/api/workspace/medicines/${encodeURIComponent(id)}/calendar`, {
+    method: 'PATCH',
+    body: JSON.stringify({ calendarEventId }),
+  });
+}
+
 export async function deletePasswordMedicine(id: string): Promise<void> {
   await apiRequest<{ ok: boolean }>(`/api/workspace/medicines/${encodeURIComponent(id)}`, {
     method: 'DELETE',
@@ -158,6 +212,19 @@ export async function savePasswordCareContact(contact: CareContact): Promise<Car
 
 export async function deletePasswordCareContact(id: string): Promise<void> {
   await apiRequest<{ ok: boolean }>(`/api/workspace/careContacts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function savePasswordChatThread(thread: ChatThread): Promise<ChatThread> {
+  return apiRequest<ChatThread>('/api/workspace/chats', {
+    method: 'PUT',
+    body: JSON.stringify(thread),
+  });
+}
+
+export async function deletePasswordChatThread(id: string): Promise<void> {
+  await apiRequest<{ ok: boolean }>(`/api/workspace/chats/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
 }
