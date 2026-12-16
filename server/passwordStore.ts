@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type {
   CareContact,
@@ -8,7 +9,7 @@ import type {
   MedicineItem,
   PrescriptionRecord,
   UserProfile,
-} from '../src/types/health';
+} from '../src/types/health.ts';
 import {
   clampStr,
   isValidDocumentId,
@@ -18,7 +19,7 @@ import {
   validateMedicinePayload,
   validatePrescriptionPayload,
   validateUserProfilePayload,
-} from '../src/utils/validation';
+} from '../src/utils/validation.ts';
 
 export interface StoredAccount {
   uid: string;
@@ -64,9 +65,15 @@ export class PasswordWorkspaceStore {
   private writeChain: Promise<void> = Promise.resolve();
 
   constructor(dataDir = DEFAULT_DATA_DIR, explicitSecret?: string) {
-    fs.mkdirSync(dataDir, { recursive: true });
-    this.storePath = path.join(dataDir, 'velacare-store.json');
-    this.secret = explicitSecret || this.loadOrCreateSecret(dataDir);
+    let resolvedDir = dataDir;
+    try {
+      fs.mkdirSync(resolvedDir, { recursive: true });
+    } catch {
+      resolvedDir = path.join(os.tmpdir(), 'velacare-data');
+      fs.mkdirSync(resolvedDir, { recursive: true });
+    }
+    this.storePath = path.join(resolvedDir, 'velacare-store.json');
+    this.secret = explicitSecret || this.loadOrCreateSecret(resolvedDir);
     this.data = this.loadInitialData();
   }
 

@@ -491,12 +491,36 @@ export async function fetchUserChats(uid: string): Promise<ChatThread[]> {
   }
 }
 
-export async function saveChatThreadToFirestore(uid: string, thread: ChatThread): Promise<ChatThread> {
+export async function saveChatThreadToFirestore(
+  uid: string,
+  thread: ChatThread,
+  isExisting = false,
+): Promise<ChatThread> {
   const validated = validateChatThreadPayload({ ...thread, ownerId: uid });
   if (!validated.ok) throw new Error(validated.error);
   const path = `users/${uid}/chats/${validated.data.id}`;
+  const docRef = doc(db, `users/${uid}/chats`, validated.data.id);
+
+  if (isExisting) {
+    try {
+      await updateDoc(docRef, {
+        title: validated.data.title,
+        updatedAt: validated.data.updatedAt,
+        messages: validated.data.messages,
+      });
+      return validated.data;
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+      if (!code.includes('not-found')) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    }
+  }
+
   try {
-    await setDoc(doc(db, `users/${uid}/chats`, validated.data.id), {
+    await setDoc(docRef, {
       ...validated.data,
       createdAt: serverTimestamp(),
     });

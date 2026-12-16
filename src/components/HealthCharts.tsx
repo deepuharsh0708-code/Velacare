@@ -1,31 +1,33 @@
 import React, { useState } from 'react';
 import type { PieChartSlice, ProgressChartPoint } from '../utils/healthLogic';
+import { SITE_STRINGS, type AppLanguage } from '../utils/i18n';
 
 interface HealthStatusPieChartProps {
   slices: PieChartSlice[];
   title?: string;
   subtitle?: string;
+  appLanguage?: AppLanguage;
 }
 
 export const HealthStatusPieChart: React.FC<HealthStatusPieChartProps> = ({
   slices,
   title = 'Health Checkup Breakdown',
   subtitle = 'Shows how many readings are healthy vs. need extra care',
+  appLanguage = 'en',
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const t = SITE_STRINGS[appLanguage].charts;
   const total = slices.reduce((sum, s) => sum + s.value, 0);
 
   if (total === 0) {
     return (
-      <div className="glass-card rounded-2xl p-6 flex flex-col justify-between min-h-[290px]">
+      <div className="glass-card-teal rounded-2xl p-6 flex flex-col justify-between min-h-[290px]">
         <div>
-          <h2 className="text-base font-semibold text-[#102421]">{title}</h2>
-          <p className="text-xs text-[#47605C] mt-0.5">{subtitle}</p>
+          <h2 className="text-base font-semibold text-[#F0FDFA]">{title}</h2>
+          <p className="text-xs text-[#9CD3CB] mt-0.5">{subtitle}</p>
         </div>
         <div className="my-auto py-8 text-center">
-          <p className="text-sm text-[#47605C]">
-            Upload your first checkup report or prescription to see your health breakdown here.
-          </p>
+          <p className="text-sm text-[#CBE7E3]">{t.emptyPie}</p>
         </div>
       </div>
     );
@@ -36,12 +38,15 @@ export const HealthStatusPieChart: React.FC<HealthStatusPieChartProps> = ({
   let runningOffset = 0;
 
   const activeSlice = hoveredIdx !== null ? slices[hoveredIdx] : null;
+  const activeLabel = activeSlice
+    ? t.sliceLabels[activeSlice.label] ?? activeSlice.label
+    : t.totalSignals;
 
   return (
-    <div className="glass-card rounded-2xl p-6 flex flex-col justify-between">
-      <div className="pb-4 border-b border-white/70">
-        <h2 className="text-base font-semibold text-[#102421]">{title}</h2>
-        <p className="text-xs text-[#47605C] mt-0.5">{subtitle}</p>
+    <div className="glass-card-teal rounded-2xl p-6 flex flex-col justify-between">
+      <div className="pb-4 border-b border-white/10">
+        <h2 className="text-base font-semibold text-[#F0FDFA]">{title}</h2>
+        <p className="text-xs text-[#9CD3CB] mt-0.5">{subtitle}</p>
       </div>
 
       <div className="pt-5 flex flex-col sm:flex-row items-center gap-6">
@@ -52,7 +57,7 @@ export const HealthStatusPieChart: React.FC<HealthStatusPieChartProps> = ({
               cy="80"
               r={radius}
               fill="none"
-              stroke="rgba(203, 213, 225, 0.35)"
+              stroke="rgba(255, 255, 255, 0.1)"
               strokeWidth="22"
             />
             {slices.map((slice, idx) => {
@@ -81,11 +86,11 @@ export const HealthStatusPieChart: React.FC<HealthStatusPieChartProps> = ({
             })}
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-4">
-            <span className="text-2xl font-bold text-[#102421] font-mono tabular-nums">
+            <span className="text-2xl font-bold text-[#F0FDFA] font-mono tabular-nums">
               {activeSlice ? activeSlice.value : total}
             </span>
-            <span className="text-[11px] font-medium text-[#47605C] leading-tight mt-0.5 max-w-[84px] truncate">
-              {activeSlice ? activeSlice.label : 'Total Signals'}
+            <span className="text-[11px] font-medium text-[#CBE7E3] leading-tight mt-0.5 max-w-[84px] truncate">
+              {activeLabel}
             </span>
           </div>
         </div>
@@ -93,13 +98,16 @@ export const HealthStatusPieChart: React.FC<HealthStatusPieChartProps> = ({
         <ul className="flex-1 w-full space-y-2.5">
           {slices.map((slice, idx) => {
             const pct = Math.round((slice.value / total) * 100);
+            const translatedLabel = t.sliceLabels[slice.label] ?? slice.label;
             return (
               <li
                 key={slice.label}
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
-                className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl transition-colors cursor-default ${
-                  hoveredIdx === idx ? 'bg-white/80' : 'bg-white/45'
+                className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl border transition-colors cursor-default ${
+                  hoveredIdx === idx
+                    ? 'bg-white/15 border-white/25'
+                    : 'bg-white/7 border-white/10'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -107,9 +115,9 @@ export const HealthStatusPieChart: React.FC<HealthStatusPieChartProps> = ({
                     className="w-3 h-3 rounded-full shrink-0"
                     style={{ backgroundColor: slice.color }}
                   />
-                  <span className="text-xs font-medium text-[#102421] truncate">{slice.label}</span>
+                  <span className="text-xs font-medium text-[#F0FDFA] truncate">{translatedLabel}</span>
                 </div>
-                <span className="text-xs font-mono font-semibold text-[#102421] tabular-nums shrink-0">
+                <span className="text-xs font-mono font-semibold text-[#F0FDFA] tabular-nums shrink-0">
                   {slice.value} ({pct}%)
                 </span>
               </li>
@@ -125,28 +133,29 @@ interface HealthProgressLineChartProps {
   points: ProgressChartPoint[];
   title?: string;
   subtitle?: string;
+  appLanguage?: AppLanguage;
 }
 
 export const HealthProgressLineChart: React.FC<HealthProgressLineChartProps> = ({
   points,
   title = 'Health Progress Over Time',
   subtitle = 'Tracks where your health started and where it is heading across checkups',
+  appLanguage = 'en',
 }) => {
   const [selectedIdx, setSelectedIdx] = useState<number>(Math.max(0, points.length - 1));
   const safeIndex = Math.min(selectedIdx, Math.max(0, points.length - 1));
   const selected = points[safeIndex] ?? null;
+  const t = SITE_STRINGS[appLanguage].charts;
 
   if (points.length === 0) {
     return (
-      <div className="glass-card rounded-2xl p-6 flex flex-col justify-between min-h-[290px]">
+      <div className="glass-card-indigo rounded-2xl p-6 flex flex-col justify-between min-h-[290px]">
         <div>
-          <h2 className="text-base font-semibold text-[#102421]">{title}</h2>
-          <p className="text-xs text-[#47605C] mt-0.5">{subtitle}</p>
+          <h2 className="text-base font-semibold text-[#F0FDFA]">{title}</h2>
+          <p className="text-xs text-[#C7D2FE] mt-0.5">{subtitle}</p>
         </div>
         <div className="my-auto py-8 text-center">
-          <p className="text-sm text-[#47605C]">
-            Add checkup reports in the Trends tab to see your progress curve point by point.
-          </p>
+          <p className="text-sm text-[#E0E7FF]">{t.emptyLine}</p>
         </div>
       </div>
     );
@@ -182,19 +191,19 @@ export const HealthProgressLineChart: React.FC<HealthProgressLineChartProps> = (
   const delta = latestScore - firstScore;
 
   return (
-    <div className="glass-card rounded-2xl p-6 flex flex-col justify-between">
-      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-white/70">
+    <div className="glass-card-indigo rounded-2xl p-6 flex flex-col justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-white/10">
         <div>
-          <h2 className="text-base font-semibold text-[#102421]">{title}</h2>
-          <p className="text-xs text-[#47605C] mt-0.5">{subtitle}</p>
+          <h2 className="text-base font-semibold text-[#F0FDFA]">{title}</h2>
+          <p className="text-xs text-[#C7D2FE] mt-0.5">{subtitle}</p>
         </div>
         {points.length > 1 && (
           <span
             className={`text-xs font-semibold tabular-nums ${
-              delta >= 0 ? 'text-[#0F766E]' : 'text-[#C26D18]'
+              delta >= 0 ? 'text-[#5EEAD4]' : 'text-[#FCD34D]'
             }`}
           >
-            {delta >= 0 ? `+${delta} pts overall` : `${delta} pts overall`}
+            {delta >= 0 ? `+${delta} ${t.pointsOverall}` : `${delta} ${t.pointsOverall}`}
           </span>
         )}
       </div>
@@ -203,8 +212,8 @@ export const HealthProgressLineChart: React.FC<HealthProgressLineChartProps> = (
         <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-44 overflow-visible" role="img" aria-label={title}>
           <defs>
             <linearGradient id="velacareAreaGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0D9488" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="#0D9488" stopOpacity="0.02" />
+              <stop offset="0%" stopColor="#2DD4BF" stopOpacity="0.38" />
+              <stop offset="100%" stopColor="#2DD4BF" stopOpacity="0.02" />
             </linearGradient>
           </defs>
 
@@ -217,14 +226,14 @@ export const HealthProgressLineChart: React.FC<HealthProgressLineChartProps> = (
                   y1={y}
                   x2={width - padRight}
                   y2={y}
-                  stroke="rgba(148, 163, 184, 0.28)"
+                  stroke="rgba(255, 255, 255, 0.14)"
                   strokeDasharray="3 4"
                 />
                 <text
                   x={padLeft - 8}
                   y={y + 3}
                   textAnchor="end"
-                  className="fill-[#64748B] text-[10px] font-mono"
+                  className="fill-[#9CD3CB] text-[10px] font-mono"
                 >
                   {tick}
                 </text>
@@ -237,7 +246,7 @@ export const HealthProgressLineChart: React.FC<HealthProgressLineChartProps> = (
             <path
               d={linePath}
               fill="none"
-              stroke="#0F766E"
+              stroke="#2DD4BF"
               strokeWidth="3"
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -257,15 +266,15 @@ export const HealthProgressLineChart: React.FC<HealthProgressLineChartProps> = (
                   cx={c.x}
                   cy={c.y}
                   r={isSelected ? 7.5 : 5}
-                  fill={isSelected ? '#4F46E5' : '#0F766E'}
-                  stroke="#FFFFFF"
+                  fill={isSelected ? '#818CF8' : '#2DD4BF'}
+                  stroke="#091D22"
                   strokeWidth="2.5"
                 />
                 <text
                   x={c.x}
                   y={height - 10}
                   textAnchor="middle"
-                  className={`text-[10px] font-mono ${isSelected ? 'fill-[#102421] font-semibold' : 'fill-[#64748B]'}`}
+                  className={`text-[10px] font-mono ${isSelected ? 'fill-[#F0FDFA] font-semibold' : 'fill-[#C7D2FE]'}`}
                 >
                   {c.pt.label}
                 </text>
@@ -276,13 +285,13 @@ export const HealthProgressLineChart: React.FC<HealthProgressLineChartProps> = (
       </div>
 
       {selected && (
-        <div className="mt-2 px-3.5 py-2.5 rounded-xl bg-white/70 border border-white/85 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="mt-2 px-3.5 py-2.5 rounded-xl bg-white/8 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="min-w-0">
-            <span className="font-mono text-[#0F766E] font-medium tabular-nums mr-2">{selected.date}</span>
-            <span className="font-semibold text-[#102421] truncate">{selected.summaryNote}</span>
+            <span className="font-mono text-[#5EEAD4] font-medium tabular-nums mr-2">{selected.date}</span>
+            <span className="font-semibold text-[#F0FDFA] truncate">{selected.summaryNote}</span>
           </div>
-          <span className="font-mono font-semibold text-[#4F46E5] tabular-nums shrink-0">
-            Balance Score: {selected.wellnessScore}/100
+          <span className="font-mono font-semibold text-[#A5B4FC] tabular-nums shrink-0">
+            {t.balanceScore} {selected.wellnessScore}/100
           </span>
         </div>
       )}

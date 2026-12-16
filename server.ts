@@ -12,13 +12,13 @@ import {
   isAuthOrConfigError,
   isTransientUpstreamError,
   parseJsonSafely,
-} from './server/resilience';
-import { PasswordWorkspaceStore, SESSION_COOKIE_NAME } from './server/passwordStore';
+} from './server/resilience.ts';
+import { PasswordWorkspaceStore, SESSION_COOKIE_NAME } from './server/passwordStore.ts';
 import {
   isSmtpConfigured,
   sendPasswordResetCodeEmail,
   sendWelcomeAccountEmail,
-} from './server/mailer';
+} from './server/mailer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -528,23 +528,22 @@ async function createApp() {
       : 'No extra patient background given.';
 
     const prompt = [
-      'Read this prescription or medical note image carefully and explain it in very clear, friendly, everyday words that anyone without a medical degree can easily understand.',
-      'Avoid difficult medical jargon — if a doctor word appears on the paper, explain what it means in plain words.',
+      'Read this prescription/medical image and explain it in very clear, friendly, everyday words (no medical jargon). Be concise so it reads quickly.',
       contextNote,
       'Return JSON with:',
-      '1. title: Short simple title (e.g. "Throat & Fever Visit").',
+      '1. title: Short title (3-5 words, e.g. "Throat & Fever Visit").',
       '2. conditionName: Plain name of the health issue.',
-      '3. diagnosisSummary: Simple 2-4 sentence explanation of what happened and what the problem is.',
-      '4. possibleCauses: 3 to 4 simple everyday reasons this can happen.',
-      '5. preventionGuidance: 3 to 4 practical things to avoid or watch out for so the problem does not get worse.',
-      '6. medicalGuidance: 3 to 4 clear medical steps (taking medicines on time, when to check back with the doctor).',
-      '7. selfCareGuidance: 3 to 4 helpful things to do at home (warm water, rest, food habits).',
-      '8. symptomQuestions: 3 quick follow-up questions to help understand how they feel today.',
-      '9. extractedMedicines: Every medicine written on the paper with name, dosageQuantity, timingSlot ("Morning" | "Afternoon" | "Evening" | "Night"), scheduledTime ("08:00 AM"), mealInstruction ("After breakfast"), and simple notes.',
-      '10. hindiTranslation: Natural, easy-to-read Hindi (Devanagari script) translation of conditionName, diagnosisSummary, possibleCauses, preventionGuidance, medicalGuidance, and selfCareGuidance so the user can switch to Hindi seamlessly.',
+      '3. diagnosisSummary: Clear 2-3 sentence summary of what happened and what the problem is.',
+      '4. possibleCauses: 3 concise everyday reasons.',
+      '5. preventionGuidance: 3 concise things to avoid or watch out for.',
+      '6. medicalGuidance: 3 concise medical steps (medicine timing, when to revisit doctor).',
+      '7. selfCareGuidance: 3 concise daily home care tips.',
+      '8. symptomQuestions: 3 short follow-up questions about how they feel today.',
+      '9. extractedMedicines: Visible medicines with name, dosageQuantity, timingSlot ("Morning" | "Afternoon" | "Evening" | "Night"), scheduledTime ("08:00 AM"), mealInstruction ("After breakfast"), and short notes.',
+      '10. hindiTranslation: Concise, natural Hindi (Devanagari script) translation of conditionName, diagnosisSummary, possibleCauses, preventionGuidance, medicalGuidance, and selfCareGuidance.',
     ].join('\n');
 
-    const cacheKey = hashRequestKey(['rx-v2', imgCheck.mime, imgCheck.data, contextNote]);
+    const cacheKey = hashRequestKey(['rx-v3', imgCheck.mime, imgCheck.data, contextNote]);
 
     try {
       const parsed = await executeResilientAi({
@@ -555,8 +554,8 @@ async function createApp() {
         invokeModel: async (model) => {
           const interaction = await ai.interactions.create({
             model,
-            system_instruction: 'You are a warm, helpful family pharmacist who translates doctor prescriptions into simple everyday language in both English and Hindi. Never invent medicines that are not visible.',
-            generation_config: { thinking_level: 'low' },
+            system_instruction: 'You are a warm, fast family pharmacist who translates prescriptions into concise everyday English and Hindi. Never invent medicines that are not visible.',
+            generation_config: { thinking_level: 'minimal' },
             input: [
               {
                 type: 'image',
@@ -692,7 +691,7 @@ async function createApp() {
           const interaction = await ai.interactions.create({
             model,
             system_instruction: 'You are VelaCare Medicine Explainer Assistant. Answer questions about the user’s prescription, medicines, timing, food rules, side effects, and recovery in simple, everyday language.',
-            generation_config: { thinking_level: 'low' },
+            generation_config: { thinking_level: 'minimal' },
             input: prompt,
             store: false,
             response_format: {
@@ -760,7 +759,7 @@ async function createApp() {
           const interaction = await ai.interactions.create({
             model,
             system_instruction: 'You are a caring health guide who explains next steps in plain, reassuring everyday words without medical jargon.',
-            generation_config: { thinking_level: 'low' },
+            generation_config: { thinking_level: 'minimal' },
             input: prompt,
             store: false,
             response_format: {
@@ -834,7 +833,7 @@ async function createApp() {
 
           const interaction = await ai.interactions.create({
             model,
-            generation_config: { thinking_level: 'low' },
+            generation_config: { thinking_level: 'minimal' },
             input: [
               mediaPart,
               { type: 'text', text: prompt },
@@ -879,7 +878,7 @@ async function createApp() {
       return;
     }
 
-    const { reports, patientContext } = req.body ?? {};
+    const { reports, patientContext, uiLanguage } = req.body ?? {};
     if (!Array.isArray(reports) || reports.length === 0) {
       res.status(400).json({ error: 'Upload at least one checkup report first.' });
       return;
@@ -892,20 +891,25 @@ async function createApp() {
       ))
       .join('\n\n');
 
+    const trendLangNote = uiLanguage === 'hi'
+      ? 'Write headline, summary, interpretation, medicalSuggestions, and selfCareSuggestions in simple, clear Hindi (Devanagari script), keeping marker numbers readable.'
+      : 'Explain clearly in simple everyday English without difficult medical jargon.';
+
     const prompt = [
-      'Look at these checkup reports from earliest to latest and explain in simple, everyday words how the person is doing.',
+      'Look at these checkup reports from earliest to latest and explain how the person is doing.',
+      trendLangNote,
       patientContext ? `Person profile: ${String(patientContext).slice(0, 400)}` : '',
       serializedReports,
-      'Explain clearly without difficult medical jargon:',
+      'Return JSON with:',
       '1. overallStatus: "Improving", "Stable", or "Needs Attention".',
-      '2. headline: One clear everyday sentence telling them if things are getting better, staying steady, or need care.',
+      '2. headline: One clear sentence telling them if things are getting better, staying steady, or need care.',
       '3. summary: Short plain summary of what improved and what is still a bit high or low.',
       '4. markerDeltas: List each test/reading with marker name, previousValue, latestValue, direction ("High" | "Low" | "Normal"), and a simple 1-line meaning.',
       '5. medicalSuggestions: 3 to 4 plain questions or checks to ask their doctor next.',
       '6. selfCareSuggestions: 3 to 4 simple daily habits (food, water, sleep, movement) that help improve these readings.',
     ].join('\n\n');
 
-    const cacheKey = hashRequestKey(['trends-v2', prompt]);
+    const cacheKey = hashRequestKey(['trends-v3', uiLanguage === 'hi' ? 'hi' : 'en', prompt]);
 
     try {
       const parsed = await executeResilientAi({
@@ -916,8 +920,8 @@ async function createApp() {
         invokeModel: async (model) => {
           const interaction = await ai.interactions.create({
             model,
-            system_instruction: 'You explain medical report progress over time in simple, friendly everyday English so anyone can understand what is higher, lower, or getting better.',
-            generation_config: { thinking_level: 'low' },
+            system_instruction: 'You explain medical report progress over time in simple, friendly everyday words so anyone can understand what is higher, lower, or getting better.',
+            generation_config: { thinking_level: 'minimal' },
             input: prompt,
             store: false,
             response_format: {
@@ -983,68 +987,74 @@ async function createApp() {
 
     const { message, healthContext, history, preferredLanguage } = req.body ?? {};
     if (typeof message !== 'string' || !message.trim()) {
-      res.status(400).json({ error: 'Please type a message for VelaCare Bot.' });
+      res.status(400).json({ error: 'Please type a message for VC Bot.' });
       return;
     }
 
+    const trimmedMsg = message.trim().slice(0, 1200);
+    const hasDevanagari = /[\u0900-\u097F]/.test(trimmedMsg);
+    const hasHinglish =
+      !hasDevanagari &&
+      /\b(bhai|kes[aei]|kaise|kya|haal|theek|thik|hoon|dawai|dawa|kab|len[aei]|subah|shaam|bukh?ar|dard|batao|bataiye|samjha|mera|meri|mere|mujhe|namaste|shukriya|achh?a)\b/i.test(
+        trimmedMsg,
+      );
+
+    const targetLang: 'en' | 'hi' =
+      preferredLanguage === 'hi' || (preferredLanguage !== 'en' && (hasDevanagari || hasHinglish))
+        ? 'hi'
+        : 'en';
+
     const conversationTurns = Array.isArray(history)
       ? history
-          .slice(-10)
-          .map((m: Record<string, unknown>) => `${m.role === 'user' ? 'User' : 'VelaCare Bot'}: ${String(m.text ?? '').slice(0, 600)}`)
+          .slice(-8)
+          .map((m: Record<string, unknown>) => `${m.role === 'user' ? 'User' : 'VC Bot'}: ${String(m.text ?? '').slice(0, 450)}`)
           .join('\n')
       : '';
 
-    const languageDirective = preferredLanguage === 'hi'
-      ? 'Respond in simple, clear Hindi (Devanagari script).'
-      : preferredLanguage === 'en'
-        ? 'Respond in simple, everyday English.'
-        : 'Respond in the exact language the user used (clear Hindi if they wrote in Hindi/Hinglish, or simple everyday English otherwise).';
+    const languageDirective =
+      targetLang === 'hi'
+        ? 'IMPORTANT: Reply naturally in clear, friendly Hindi using Devanagari script (do NOT write awkward Romanized Hindi words like "theek hoon" — write natural Devanagari Hindi like "मैं बढ़िया हूँ", while keeping English medicine brand names readable if needed).'
+        : 'IMPORTANT: Reply in simple, warm, everyday English without jargon.';
 
     const prompt = [
       healthContext
-        ? `User's complete VelaCare health context (Health ID, current medicines, past prescriptions, and checkup reports):\n${String(healthContext).slice(0, 4500)}`
+        ? `User health context:\n${String(healthContext).slice(0, 3200)}`
         : 'No saved health records provided yet.',
-      conversationTurns ? `Chat history so far:\n${conversationTurns}` : '',
-      `User asks: ${message.trim().slice(0, 1200)}`,
+      conversationTurns ? `Recent messages:\n${conversationTurns}` : '',
+      `User: ${trimmedMsg}`,
       languageDirective,
-      'Answer directly and accurately using real-life practical guidance tailored to their actual reports, prescriptions, and medicines when relevant. Keep your explanation clear, warm, and jargon-free.',
+      'Be quick, concise, warm, and practical. For simple greetings reply briefly and warmly; for health questions use their reports and medicines directly.',
     ]
       .filter(Boolean)
       .join('\n\n');
 
     try {
-      const parsed = await executeResilientAi({
+      const replyText = await executeResilientAi({
         limiter: aiLimiter,
         invokeModel: async (model) => {
           const interaction = await ai.interactions.create({
             model,
-            system_instruction: 'You are VelaCare Bot, a knowledgeable, calm, practical everyday health companion. You have read-only access to the user’s saved Health ID, current medicines, saved prescriptions, and checkup reports. Answer any question honestly with real-life practical steps, plain everyday words, and clear safety reminders to consult their doctor for prescriptions or urgent red flags.',
-            generation_config: { thinking_level: 'low' },
+            system_instruction: 'You are VC Bot, a fast, calm, everyday health companion with read-only access to the user’s Health ID, medicines, prescriptions, and checkup reports. Answer in plain words without unnecessary filler. Return plain text only (no JSON wrapper).',
+            generation_config: { thinking_level: 'minimal' },
             input: prompt,
             store: false,
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: {
-                type: 'object',
-                properties: {
-                  reply: { type: 'string' },
-                  language: { type: 'string', enum: ['en', 'hi'] },
-                  suggestedTitle: { type: 'string' },
-                },
-                required: ['reply', 'language', 'suggestedTitle'],
-              },
-            },
           });
 
-          const rawJson = interaction.output_text?.trim();
-          if (!rawJson) {
+          const rawText = interaction.output_text?.trim();
+          if (!rawText) {
             throw new Error('503 Empty chat response returned.');
           }
-          return parseJsonSafely<{ reply: string; language: 'en' | 'hi'; suggestedTitle: string }>(rawJson);
+          return rawText;
         },
       });
-      res.json(parsed);
+
+      const replyLanguage: 'en' | 'hi' = /[\u0900-\u097F]/.test(replyText) || targetLang === 'hi' ? 'hi' : 'en';
+      const suggestedTitle = trimmedMsg.replace(/\s+/g, ' ').slice(0, 56);
+      res.json({
+        reply: replyText,
+        language: replyLanguage,
+        suggestedTitle,
+      });
     } catch (err) {
       const mapped = formatGeminiError(err);
       res.status(mapped.status).json({ error: mapped.message });

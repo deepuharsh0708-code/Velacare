@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Globe,
   HeartHandshake,
   KeyRound,
   Lock,
@@ -15,8 +16,11 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { forgotPasswordApi, resetPasswordApi } from '../lib/passwordAuth';
+import { SITE_STRINGS, type AppLanguage } from '../utils/i18n';
 
 interface AuthGateProps {
+  appLanguage: AppLanguage;
+  onChangeAppLanguage: (lang: AppLanguage) => void;
   onGoogleSignIn: () => Promise<void>;
   onPasswordAuth: (mode: 'signin' | 'signup', loginId: string, password: string) => Promise<void>;
   onEnterDemo: (mode: 'existing' | 'new') => void;
@@ -50,12 +54,17 @@ function formatAuthErrorMessage(err: unknown): string {
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
+  appLanguage,
+  onChangeAppLanguage,
   onGoogleSignIn,
   onPasswordAuth,
   onEnterDemo,
   authLoading,
   authError,
 }) => {
+  const t = SITE_STRINGS[appLanguage].auth;
+  const lt = SITE_STRINGS[appLanguage].langToggle;
+
   const [imgFailed, setImgFailed] = useState(false);
   const [mode, setMode] = useState<AuthMode>('signin');
   const [method, setMethod] = useState<AuthMethod>('password');
@@ -66,7 +75,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [localNotice, setLocalNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Forgot password state
   const [forgotStep, setForgotStep] = useState<ForgotStep>('none');
   const [resetLoginId, setResetLoginId] = useState('');
   const [maskedEmail, setMaskedEmail] = useState('');
@@ -158,34 +166,62 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col justify-between">
-      <header className="w-full max-w-6xl mx-auto px-6 py-5 flex items-center justify-between gap-8">
-        <span className="text-2xl font-bold tracking-tight text-[#0C4F48] whitespace-nowrap shrink-0 font-display">
+      <header className="w-full max-w-6xl mx-auto px-6 py-5 flex items-center justify-between gap-4">
+        <span className="text-2xl font-bold tracking-tight text-[#5EEAD4] whitespace-nowrap shrink-0 font-display">
           VelaCare
         </span>
-        <span className="text-xs font-medium text-[#47605C] whitespace-nowrap shrink-0">
-          Simple Everyday Health &amp; Care Helper
-        </span>
+
+        <div className="flex items-center gap-4 shrink-0">
+          <span className="hidden sm:inline text-xs font-medium text-[#9CD3CB] whitespace-nowrap">
+            {t.headerSubtitle}
+          </span>
+          <div
+            role="group"
+            aria-label={lt.label}
+            className="liquid-glass-tabs inline-flex items-center gap-1 p-1 rounded-full"
+          >
+            <Globe className="w-3.5 h-3.5 text-[#5EEAD4] ml-1.5 mr-0.5 hidden sm:block" />
+            <button
+              type="button"
+              onClick={() => onChangeAppLanguage('en')}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                appLanguage === 'en' ? 'liquid-glass-tab-active' : 'text-[#CBE7E3]'
+              }`}
+            >
+              {lt.en}
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeAppLanguage('hi')}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                appLanguage === 'hi' ? 'liquid-glass-tab-active' : 'text-[#CBE7E3]'
+              }`}
+            >
+              {lt.hi}
+            </button>
+          </div>
+        </div>
       </header>
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-6 py-4 lg:py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
         <div className="lg:col-span-6 glass-panel rounded-3xl p-7 lg:p-9 flex flex-col justify-between">
           <div>
             {/* Sign In / Sign Up Mode Switcher */}
-            <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/80">
+            <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/10">
               <div>
-                <p className="text-xs font-semibold text-[#0F766E]">
+                <p className="text-xs font-semibold text-[#5EEAD4]">
                   {forgotStep !== 'none'
-                    ? 'Password Recovery'
+                    ? t.passwordRecovery
                     : mode === 'signin'
-                      ? 'Welcome Back'
-                      : 'Create Your Health Account'}
+                      ? t.welcomeBack
+                      : t.createHealthAccount}
                 </p>
-                <h1 className="text-2xl lg:text-3xl font-bold text-[#102421] tracking-tight mt-0.5">
+                <h1 className="text-2xl lg:text-3xl font-bold text-[#F0FDFA] tracking-tight mt-0.5">
                   {forgotStep !== 'none'
-                    ? 'Reset your password'
+                    ? t.resetPasswordTitle
                     : mode === 'signin'
-                      ? 'Sign in to your care space'
-                      : 'Sign up & create your Health ID'}
+                      ? t.signInTitle
+                      : t.signUpTitle}
                 </h1>
               </div>
               {forgotStep === 'none' && (
@@ -198,12 +234,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       setLocalNotice(null);
                     }}
                     className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                      mode === 'signin'
-                        ? 'liquid-glass-tab-active'
-                        : 'text-[#47605C]'
+                      mode === 'signin' ? 'liquid-glass-tab-active' : 'text-[#CBE7E3]'
                     }`}
                   >
-                    Sign In
+                    {t.signIn}
                   </button>
                   <button
                     type="button"
@@ -213,12 +247,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       setLocalNotice(null);
                     }}
                     className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                      mode === 'signup'
-                        ? 'liquid-glass-tab-active'
-                        : 'text-[#47605C]'
+                      mode === 'signup' ? 'liquid-glass-tab-active' : 'text-[#CBE7E3]'
                     }`}
                   >
-                    Sign Up
+                    {t.signUp}
                   </button>
                 </div>
               )}
@@ -234,12 +266,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   }}
                   className={`py-2.5 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                     method === 'password'
-                      ? 'bg-[#0F766E] text-white border-[#0F766E] shadow-sm'
-                      : 'bg-white/75 text-[#334155] border-white hover:bg-white'
+                      ? 'bg-[#0D9488] text-white border-[#2DD4BF]/60 shadow-sm'
+                      : 'bg-white/8 text-[#CBE7E3] border-white/15 hover:bg-white/15'
                   }`}
                 >
                   <Lock className="w-3.5 h-3.5" />
-                  Password Login
+                  {t.passwordLogin}
                 </button>
                 <button
                   type="button"
@@ -249,12 +281,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   }}
                   className={`py-2.5 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                     method === 'google'
-                      ? 'bg-[#4338CA] text-white border-[#4338CA] shadow-sm'
-                      : 'bg-white/75 text-[#334155] border-white hover:bg-white'
+                      ? 'bg-[#4F46E5] text-white border-[#818CF8]/60 shadow-sm'
+                      : 'bg-white/8 text-[#CBE7E3] border-white/15 hover:bg-white/15'
                   }`}
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  Google Account
+                  {t.googleAccount}
                 </button>
               </div>
             )}
@@ -262,14 +294,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             {displayedError && (
               <div
                 role="alert"
-                className="mt-4 p-3.5 rounded-xl bg-[#FEF2F2]/90 border border-[#FECACA] text-xs text-[#B91C1C] leading-relaxed"
+                className="mt-4 p-3.5 rounded-xl bg-[#4C0519]/80 border border-[#FB7185]/35 text-xs text-[#FECDD3] leading-relaxed"
               >
                 {displayedError}
               </div>
             )}
 
             {localNotice && (
-              <div className="mt-4 p-3.5 rounded-xl bg-[#ECFDF5]/95 border border-[#BBF7D0] text-xs text-[#15803D] leading-relaxed flex items-start gap-2">
+              <div className="mt-4 p-3.5 rounded-xl bg-[#064E3B]/75 border border-[#34D399]/35 text-xs text-[#A7F3D0] leading-relaxed flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{localNotice}</span>
               </div>
@@ -278,15 +310,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <div className="mt-5">
               {forgotStep === 'request' && (
                 <form onSubmit={handleRequestResetCode} className="space-y-3.5">
-                  <p className="text-xs text-[#47605C] leading-relaxed">
-                    Enter your registered email address (or login ID) and we will email you a 6-digit verification code to choose a new password.
-                  </p>
+                  <p className="text-xs text-[#CBE7E3] leading-relaxed">{t.forgotHelper}</p>
                   <div>
-                    <label
-                      htmlFor="forgot-login-id"
-                      className="block text-xs font-medium text-[#47605C] mb-1"
-                    >
-                      Email or Login ID
+                    <label htmlFor="forgot-login-id" className="block text-xs font-medium text-[#CBE7E3] mb-1">
+                      {t.emailOrLoginId}
                     </label>
                     <input
                       id="forgot-login-id"
@@ -294,17 +321,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={resetLoginId}
                       onChange={(e) => setResetLoginId(e.target.value)}
                       placeholder="name@gmail.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-white text-sm text-[#102421] focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm"
                     />
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="submit"
                       disabled={forgotBusy}
-                      className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#115E59] disabled:opacity-60 cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0D9488] text-white text-sm font-semibold hover:bg-[#14B8A6] disabled:opacity-60 cursor-pointer"
                     >
                       <KeyRound className="w-4 h-4" />
-                      {forgotBusy ? 'Sending code...' : 'Send 6-Digit Email Code'}
+                      {forgotBusy ? t.sendingCode : t.sendCode}
                     </button>
                     <button
                       type="button"
@@ -313,10 +340,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         setLocalError(null);
                         setLocalNotice(null);
                       }}
-                      className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl bg-white/80 border border-white text-xs font-semibold text-[#102421] hover:bg-white cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl bg-white/10 border border-white/15 text-xs font-semibold text-[#F0FDFA] hover:bg-white/20 cursor-pointer"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
-                      Back
+                      {t.back}
                     </button>
                   </div>
                 </form>
@@ -324,15 +351,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
               {forgotStep === 'verify' && (
                 <form onSubmit={handleResetPasswordSubmit} className="space-y-3.5">
-                  <p className="text-xs text-[#47605C]">
-                    Enter the 6-digit code sent to <strong>{maskedEmail}</strong> and choose a new password.
+                  <p className="text-xs text-[#CBE7E3]">
+                    {t.enterCodeSentTo} <strong className="text-[#F0FDFA]">{maskedEmail}</strong>
                   </p>
                   <div>
-                    <label
-                      htmlFor="reset-code"
-                      className="block text-xs font-medium text-[#47605C] mb-1"
-                    >
-                      6-Digit Email Code
+                    <label htmlFor="reset-code" className="block text-xs font-medium text-[#CBE7E3] mb-1">
+                      {t.sixDigitCode}
                     </label>
                     <input
                       id="reset-code"
@@ -342,15 +366,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={resetCode}
                       onChange={(e) => setResetCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
                       placeholder="123456"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-white text-sm font-mono tracking-widest text-[#102421] focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm font-mono tracking-widest"
                     />
                   </div>
                   <div>
-                    <label
-                      htmlFor="reset-new-password"
-                      className="block text-xs font-medium text-[#47605C] mb-1"
-                    >
-                      New Password (at least 6 characters)
+                    <label htmlFor="reset-new-password" className="block text-xs font-medium text-[#CBE7E3] mb-1">
+                      {t.newPasswordMin6}
                     </label>
                     <div className="relative">
                       <input
@@ -358,14 +379,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         type={showResetPassword ? 'text' : 'password'}
                         value={resetNewPassword}
                         onChange={(e) => setResetNewPassword(e.target.value)}
-                        placeholder="Enter new password"
-                        className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-white/90 border border-white text-sm text-[#102421] focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        placeholder={t.enterPasswordPlaceholder}
+                        className="glass-input w-full pl-3.5 pr-10 py-2.5 rounded-xl text-sm"
                       />
                       <button
                         type="button"
                         onClick={() => setShowResetPassword((prev) => !prev)}
                         aria-label={showResetPassword ? 'Hide password' : 'Show password'}
-                        className="absolute inset-y-0 right-2.5 inline-flex items-center text-[#47605C] hover:text-[#102421] cursor-pointer"
+                        className="absolute inset-y-0 right-2.5 inline-flex items-center text-[#9CD3CB] hover:text-[#F0FDFA] cursor-pointer"
                       >
                         {showResetPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -375,10 +396,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     <button
                       type="submit"
                       disabled={forgotBusy}
-                      className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#115E59] disabled:opacity-60 cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0D9488] text-white text-sm font-semibold hover:bg-[#14B8A6] disabled:opacity-60 cursor-pointer"
                     >
                       <KeyRound className="w-4 h-4" />
-                      {forgotBusy ? 'Updating password...' : 'Save New Password'}
+                      {forgotBusy ? t.updatingPassword : t.saveNewPassword}
                     </button>
                     <button
                       type="button"
@@ -386,9 +407,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         setForgotStep('request');
                         setLocalError(null);
                       }}
-                      className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl bg-white/80 border border-white text-xs font-semibold text-[#102421] hover:bg-white cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl bg-white/10 border border-white/15 text-xs font-semibold text-[#F0FDFA] hover:bg-white/20 cursor-pointer"
                     >
-                      Back
+                      {t.back}
                     </button>
                   </div>
                 </form>
@@ -397,11 +418,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               {forgotStep === 'none' && method === 'password' && (
                 <form onSubmit={handlePasswordSubmit} className="space-y-3.5">
                   <div>
-                    <label
-                      htmlFor="auth-login-id"
-                      className="block text-xs font-medium text-[#47605C] mb-1"
-                    >
-                      Email or Login ID
+                    <label htmlFor="auth-login-id" className="block text-xs font-medium text-[#CBE7E3] mb-1">
+                      {t.emailOrLoginId}
                     </label>
                     <input
                       id="auth-login-id"
@@ -410,16 +428,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={loginId}
                       onChange={(e) => setLoginId(e.target.value)}
                       placeholder="name@gmail.com or aarav_care"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-white text-sm text-[#102421] focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm"
                     />
                   </div>
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <label
-                        htmlFor="auth-password-input"
-                        className="block text-xs font-medium text-[#47605C]"
-                      >
-                        Password (min 6 characters)
+                      <label htmlFor="auth-password-input" className="block text-xs font-medium text-[#CBE7E3]">
+                        {t.passwordMin6}
                       </label>
                       {mode === 'signin' && (
                         <button
@@ -430,9 +445,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                             setLocalError(null);
                             setLocalNotice(null);
                           }}
-                          className="text-xs font-semibold text-[#4338CA] hover:underline cursor-pointer"
+                          className="text-xs font-semibold text-[#A5B4FC] hover:underline cursor-pointer"
                         >
-                          Forgot password?
+                          {t.forgotPassword}
                         </button>
                       )}
                     </div>
@@ -443,14 +458,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Enter your password"
-                        className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-white/90 border border-white text-sm text-[#102421] focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        placeholder={t.enterPasswordPlaceholder}
+                        className="glass-input w-full pl-3.5 pr-10 py-2.5 rounded-xl text-sm"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute inset-y-0 right-2.5 inline-flex items-center text-[#47605C] hover:text-[#102421] cursor-pointer"
+                        className="absolute inset-y-0 right-2.5 inline-flex items-center text-[#9CD3CB] hover:text-[#F0FDFA] cursor-pointer"
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -459,80 +474,76 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   <button
                     type="submit"
                     disabled={busy || authLoading}
-                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#115E59] disabled:opacity-60 transition-colors cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-[#0D9488] to-[#14B8A6] text-white text-sm font-semibold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
                   >
                     <Lock className="w-4 h-4" />
                     {busy
                       ? mode === 'signup'
-                        ? 'Creating account...'
-                        : 'Signing in...'
+                        ? t.creatingAccount
+                        : t.signingIn
                       : mode === 'signup'
-                        ? 'Create Account & Set Up Health ID'
-                        : 'Sign In with Password'}
+                        ? t.createAccountCta
+                        : t.signInWithPasswordCta}
                   </button>
-                  <p className="text-[11px] text-[#47605C]">
-                    {mode === 'signup'
-                      ? 'Your password stays safely protected. Next, fill in your personal Health ID.'
-                      : 'Sign in with your email or login ID to open your saved health space.'}
+                  <p className="text-[11px] text-[#9CD3CB]">
+                    {mode === 'signup' ? t.signUpFootnote : t.signInFootnote}
                   </p>
                 </form>
               )}
 
               {forgotStep === 'none' && method === 'google' && (
                 <div className="space-y-4">
-                  <p className="text-sm text-[#47605C] leading-relaxed">
-                    {mode === 'signup'
-                      ? 'Sign in with Google, then add your Name, Age, Date of Birth, Blood Group, Weight, and Height. You can also turn on Google Calendar medicine alerts.'
-                      : 'Sign in with your Google account to open your saved prescriptions, medicines, chats, and care team.'}
+                  <p className="text-sm text-[#CBE7E3] leading-relaxed">
+                    {mode === 'signup' ? t.googleSignUpText : t.googleSignInText}
                   </p>
                   <button
                     type="button"
                     onClick={onGoogleSignIn}
                     disabled={authLoading}
-                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#4338CA] text-white text-sm font-semibold hover:bg-[#3730A3] disabled:opacity-60 transition-colors cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-[#4F46E5] to-[#6366F1] text-white text-sm font-semibold hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
                   >
                     <ShieldCheck className="w-4 h-4" />
                     {authLoading
-                      ? 'Connecting Google Account...'
+                      ? t.connectingGoogle
                       : mode === 'signup'
-                        ? 'Sign up with Google & Create Health ID'
-                        : 'Sign in with Google'}
+                        ? t.googleSignUpBtn
+                        : t.googleSignInBtn}
                   </button>
                 </div>
               )}
             </div>
 
-            <div className="mt-6 pt-5 border-t border-white/80 space-y-2.5">
-              <div className="flex items-start gap-2.5 text-xs text-[#47605C]">
-                <Bot className="w-4 h-4 text-[#0F766E] shrink-0 mt-0.5" />
-                <span>Talk to VelaCare Bot (VC Bo) anytime with your reports and medicines ready</span>
+            <div className="mt-6 pt-5 border-t border-white/10 space-y-2.5">
+              <div className="flex items-start gap-2.5 text-xs text-[#CBE7E3]">
+                <Bot className="w-4 h-4 text-[#5EEAD4] shrink-0 mt-0.5" />
+                <span>{t.feature1}</span>
               </div>
-              <div className="flex items-start gap-2.5 text-xs text-[#47605C]">
-                <FileText className="w-4 h-4 text-[#4338CA] shrink-0 mt-0.5" />
-                <span>Read prescriptions in plain English or हिन्दी with voice playback</span>
+              <div className="flex items-start gap-2.5 text-xs text-[#CBE7E3]">
+                <FileText className="w-4 h-4 text-[#A5B4FC] shrink-0 mt-0.5" />
+                <span>{t.feature2}</span>
               </div>
-              <div className="flex items-start gap-2.5 text-xs text-[#47605C]">
-                <Pill className="w-4 h-4 text-[#0F766E] shrink-0 mt-0.5" />
-                <span>Daily medicine check-ins, Google Calendar reminders, and instant SOS contacts</span>
+              <div className="flex items-start gap-2.5 text-xs text-[#CBE7E3]">
+                <Pill className="w-4 h-4 text-[#5EEAD4] shrink-0 mt-0.5" />
+                <span>{t.feature3}</span>
               </div>
             </div>
           </div>
 
-          <div className="mt-6 pt-5 border-t border-white/80 flex flex-col sm:flex-row gap-2.5">
+          <div className="mt-6 pt-5 border-t border-white/10 flex flex-col sm:flex-row gap-2.5">
             <button
               type="button"
               onClick={() => onEnterDemo('new')}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#EEF2FF]/90 border border-[#C7D2FE] text-[#4338CA] text-xs font-semibold hover:bg-[#E0E7FF] transition-colors cursor-pointer whitespace-nowrap"
+              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#312E81]/60 border border-[#818CF8]/35 text-[#E0E7FF] text-xs font-semibold hover:bg-[#312E81]/80 transition-colors cursor-pointer whitespace-nowrap"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              Try New Health ID Setup
+              {t.tryNewHealthId}
             </button>
             <button
               type="button"
               onClick={() => onEnterDemo('existing')}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/90 border border-white text-[#102421] text-xs font-semibold hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/12 border border-white/20 text-[#F0FDFA] text-xs font-semibold hover:bg-white/20 transition-colors cursor-pointer whitespace-nowrap"
             >
-              Explore Demo Space
+              {t.exploreDemo}
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -541,32 +552,28 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         <div className="lg:col-span-6 relative rounded-3xl overflow-hidden glass-card min-h-[360px]">
           {!imgFailed ? (
             <img
-              src="/src/assets/images/aurora_glass_backdrop_1797426688262.jpg"
-              alt="Soft daylight frosted glass health sanctuary waves"
+              src="/src/assets/images/sanctuary_aurora_waves_1797429797608.jpg"
+              alt="Sculpted deep sapphire and emerald frosted glass sanctuary"
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
               className="w-full h-full object-cover"
             />
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center p-10 text-center bg-gradient-to-br from-[#DDF4F0] to-[#EEF2FF]">
-              <HeartHandshake className="w-12 h-12 text-[#0F766E] mb-4" />
-              <p className="text-lg font-semibold text-[#102421]">Calm, plain-language care records</p>
-              <p className="text-sm text-[#47605C] mt-1">
-                Sign in with your password or Google account to keep your reports, medicines, and contacts together.
-              </p>
+            <div className="w-full h-full flex flex-col items-center justify-center p-10 text-center bg-gradient-to-br from-[#0F3F44] to-[#1E1B4B]">
+              <HeartHandshake className="w-12 h-12 text-[#5EEAD4] mb-4" />
+              <p className="text-lg font-semibold text-[#F0FDFA]">{t.heroFallbackTitle}</p>
+              <p className="text-sm text-[#CBE7E3] mt-1">{t.heroFallbackDesc}</p>
             </div>
           )}
-          <div className="absolute inset-x-0 bottom-0 p-6 bg-gradient-to-t from-[#0C2623]/80 via-[#0C2623]/40 to-transparent">
-            <p className="text-white text-sm font-medium leading-relaxed">
-              Clear charts, simple everyday explanations, and your VelaCare Bot — all in one calm space.
-            </p>
+          <div className="absolute inset-x-0 bottom-0 p-6 bg-gradient-to-t from-[#051419]/90 via-[#051419]/50 to-transparent">
+            <p className="text-[#F0FDFA] text-sm font-medium leading-relaxed">{t.heroOverlay}</p>
           </div>
         </div>
       </main>
 
-      <footer className="w-full max-w-6xl mx-auto px-6 py-4 text-xs text-[#47605C] flex flex-wrap items-center justify-between gap-2">
-        <span>VelaCare Personal Care Helper</span>
-        <span>For everyday understanding and tracking — always confirm big health decisions with your doctor.</span>
+      <footer className="w-full max-w-6xl mx-auto px-6 py-4 text-xs text-[#9CD3CB] flex flex-wrap items-center justify-between gap-2">
+        <span>{t.footerLeft}</span>
+        <span>{t.footerRight}</span>
       </footer>
     </div>
   );

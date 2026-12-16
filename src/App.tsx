@@ -4,6 +4,7 @@ import {
   Bot,
   Camera,
   FileSpreadsheet,
+  Globe,
   Home,
   Info,
   PhoneCall,
@@ -20,7 +21,7 @@ import { MedicinesView } from './components/MedicinesView';
 import { OverviewView } from './components/OverviewView';
 import { PreferencesView } from './components/PreferencesView';
 import { PrescriptionScannerView } from './components/PrescriptionScannerView';
-import { VcBotView } from './components/VcBotView';
+import { VcBotView, type BotLanguagePref } from './components/VcBotView';
 import {
   DEMO_CARE_CONTACTS,
   DEMO_CHECKUPS,
@@ -86,6 +87,7 @@ import {
 import type {
   AppTab,
   CareContact,
+  ChatMessage,
   ChatThread,
   CheckupReport,
   ExtractedMedicineDraft,
@@ -95,6 +97,12 @@ import type {
   UserProfile,
 } from './types/health';
 import { getTodayIsoDate, isMedicineTakenForDate, makeSafeId } from './utils/healthLogic';
+import {
+  SITE_STRINGS,
+  loadStoredAppLanguage,
+  saveStoredAppLanguage,
+  type AppLanguage,
+} from './utils/i18n';
 
 const DEMO_STORAGE_KEY = 'velacare_demo_workspace_v3';
 
@@ -180,16 +188,66 @@ function saveDemoWorkspace(state: DemoWorkspaceState): void {
   }
 }
 
-const NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string; icon: typeof Home }> = [
-  { id: 'home', label: 'Home', mobileLabel: 'Home', icon: Home },
-  { id: 'vcbo', label: 'VC Bo', mobileLabel: 'VC Bo', icon: Bot },
-  { id: 'scanner', label: 'Explainer', mobileLabel: 'Explain', icon: Camera },
-  { id: 'trends', label: 'Trends', mobileLabel: 'Trends', icon: FileSpreadsheet },
-  { id: 'medicines', label: 'Medicines', mobileLabel: 'Meds', icon: Pill },
-  { id: 'care', label: 'Care Team', mobileLabel: 'Care', icon: PhoneCall },
-];
+function buildVcBotHealthContext(params: {
+  profile: UserProfile;
+  prescriptions: PrescriptionRecord[];
+  checkups: CheckupReport[];
+  medicines: MedicineItem[];
+}): string {
+  const { profile, prescriptions, checkups, medicines } = params;
+  const sections: string[] = [];
+
+  const profileBits = [
+    `Name: ${[profile.firstName, profile.surname].filter(Boolean).join(' ') || profile.preferredName}`,
+    profile.age ? `Age: ${profile.age}` : '',
+    profile.bloodGroup ? `Blood Group: ${profile.bloodGroup}` : '',
+    profile.weight ? `Weight: ${profile.weight}` : '',
+    profile.height ? `Height: ${profile.height}` : '',
+    profile.allergies ? `Allergies: ${profile.allergies}` : '',
+    profile.symptoms ? `Current Symptoms: ${profile.symptoms}` : '',
+    profile.conditions ? `Ongoing Focus: ${profile.conditions}` : '',
+  ].filter(Boolean);
+  sections.push(`Profile: ${profileBits.join(' | ')}`);
+
+  if (medicines.length > 0) {
+    sections.push(
+      `Current Medicines:\n${medicines
+        .map(
+          (m) =>
+            `- ${m.name} (${m.dosageQuantity}) at ${m.scheduledTime || m.timingSlot}, ${m.mealInstruction || 'anytime'}${m.notes ? ` — Note: ${m.notes}` : ''}`,
+        )
+        .join('\n')}`,
+    );
+  }
+
+  if (prescriptions.length > 0) {
+    sections.push(
+      `Saved Prescriptions:\n${prescriptions
+        .slice(0, 4)
+        .map((p) => `- ${p.recordedDate} (${p.conditionName}): ${p.diagnosisSummary}`)
+        .join('\n')}`,
+    );
+  }
+
+  if (checkups.length > 0) {
+    sections.push(
+      `Checkup Reports:\n${checkups
+        .slice(-6)
+        .map((c) => `- ${c.reportDate} ${c.title}: ${c.findingsSummary} [${c.markersText}]`)
+        .join('\n')}`,
+    );
+  }
+
+  return sections.join('\n\n');
+}
 
 function WorkspaceApp() {
+  const [appLanguage, setAppLanguageState] = useState<AppLanguage>(() => loadStoredAppLanguage());
+  const setAppLanguage = useCallback((lang: AppLanguage) => {
+    setAppLanguageState(lang);
+    saveStoredAppLanguage(lang);
+  }, []);
+
   const [firebaseInitDone, setFirebaseInitDone] = useState(false);
   const [serverSessionInitDone, setServerSessionInitDone] = useState(false);
 
@@ -217,60 +275,82 @@ function WorkspaceApp() {
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   const [contacts, setContacts] = useState<CareContact[]>([]);
   const [savedChats, setSavedChats] = useState<ChatThread[]>([]);
-  // Always start a blank active chat on load/refresh; past chats stay in History.
-  const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(null);
   const [trendAnalysis, setTrendAnalysis] = useState<TrendAnalysisResult | null>(null);
+
+  // Lifted VC Bot session state: survives tab switches & background requests, resets ONLY when site closes/reloads!
+  const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(null);
+  const [vcDraftThreadId, setVcDraftThreadId] = useState<string>(() => makeSafeId('chat'));
+  const [vcDraftMessages, setVcDraftMessages] = useState<ChatMessage[]>([]);
+  const [vcInputText, setVcInputText] = useState('');
+  const [vcSending, setVcSending] = useState(false);
+  const [vcChatError, setVcChatError] = useState<string | null>(null);
+  const [vcLangPref, setVcLangPref] = useState<BotLanguagePref>('auto');
 
   const hasHadFirebaseUser = useRef(false);
 
-  const applyServerWorkspace = useCallback((uid: string, email: string, workspace: ServerWorkspaceData) => {
-    setServerUser({ uid, email });
-    setIsDemoMode(false);
-    setCalendarConnected(false);
-    setAuthError(null);
-    setProfile(workspace.profile);
-    setPrescriptions(workspace.prescriptions);
-    setCheckups(workspace.checkups);
-    setMedicines(workspace.medicines);
-    setContacts(workspace.careContacts);
-    setSavedChats(Array.isArray(workspace.chats) ? workspace.chats : []);
+  const resetVcDraftSession = useCallback(() => {
     setActiveChatThreadId(null);
-    setTrendAnalysis(null);
-    setActiveTab('home');
+    setVcDraftThreadId(makeSafeId('chat'));
+    setVcDraftMessages([]);
+    setVcInputText('');
+    setVcSending(false);
+    setVcChatError(null);
   }, []);
 
-  const hydrateFirebaseUser = useCallback(async (user: User) => {
-    setDataLoading(true);
-    setAuthError(null);
-    setCalendarConnected(Boolean(getCalendarAccessToken()));
-    try {
-      const prof = await loadOrCreateUserProfile(user);
-      setProfile(prof);
-
-      const [rxList, chkList, medList, careList, chatList] = await Promise.all([
-        fetchUserPrescriptions(user.uid),
-        fetchUserCheckups(user.uid),
-        fetchUserMedicines(user.uid),
-        fetchUserCareContacts(user.uid),
-        fetchUserChats(user.uid),
-      ]);
-      setPrescriptions(rxList);
-      setCheckups(chkList);
-      setMedicines(medList);
-      setContacts(careList);
-      setSavedChats(chatList);
-      setActiveChatThreadId(null);
+  const applyServerWorkspace = useCallback(
+    (uid: string, email: string, workspace: ServerWorkspaceData) => {
+      setServerUser({ uid, email });
+      setIsDemoMode(false);
+      setCalendarConnected(false);
+      setAuthError(null);
+      setProfile(workspace.profile);
+      setPrescriptions(workspace.prescriptions);
+      setCheckups(workspace.checkups);
+      setMedicines(workspace.medicines);
+      setContacts(workspace.careContacts);
+      setSavedChats(Array.isArray(workspace.chats) ? workspace.chats : []);
+      resetVcDraftSession();
       setTrendAnalysis(null);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load your health workspace.',
-      );
-    } finally {
-      setDataLoading(false);
-    }
-  }, []);
+      setActiveTab('home');
+    },
+    [resetVcDraftSession],
+  );
+
+  const hydrateFirebaseUser = useCallback(
+    async (user: User) => {
+      setDataLoading(true);
+      setAuthError(null);
+      setCalendarConnected(Boolean(getCalendarAccessToken()));
+      try {
+        const prof = await loadOrCreateUserProfile(user);
+        setProfile(prof);
+
+        const [rxList, chkList, medList, careList, chatList] = await Promise.all([
+          fetchUserPrescriptions(user.uid),
+          fetchUserCheckups(user.uid),
+          fetchUserMedicines(user.uid),
+          fetchUserCareContacts(user.uid),
+          fetchUserChats(user.uid),
+        ]);
+        setPrescriptions(rxList);
+        setCheckups(chkList);
+        setMedicines(medList);
+        setContacts(careList);
+        setSavedChats(chatList);
+        resetVcDraftSession();
+        setTrendAnalysis(null);
+      } catch (err) {
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load your health workspace.',
+        );
+      } finally {
+        setDataLoading(false);
+      }
+    },
+    [resetVcDraftSession],
+  );
 
   useEffect(() => {
     let active = true;
@@ -308,13 +388,13 @@ function WorkspaceApp() {
         setMedicines([]);
         setContacts([]);
         setSavedChats([]);
-        setActiveChatThreadId(null);
+        resetVcDraftSession();
         setTrendAnalysis(null);
       }
       setFirebaseInitDone(true);
     });
     return unsub;
-  }, [hydrateFirebaseUser]);
+  }, [hydrateFirebaseUser, resetVcDraftSession]);
 
   const isAuthenticated = Boolean(firebaseUser || serverUser);
 
@@ -327,10 +407,10 @@ function WorkspaceApp() {
       setMedicines(demo.medicines);
       setContacts(demo.contacts);
       setSavedChats(demo.chats);
-      setActiveChatThreadId(null);
+      resetVcDraftSession();
       setTrendAnalysis(demo.trendAnalysis);
     }
-  }, [isDemoMode, isAuthenticated]);
+  }, [isDemoMode, isAuthenticated, resetVcDraftSession]);
 
   const persistDemoIfActive = (next: Partial<DemoWorkspaceState>) => {
     if (!isDemoMode || isAuthenticated) return;
@@ -398,7 +478,7 @@ function WorkspaceApp() {
     setMedicines(demo.medicines);
     setContacts(demo.contacts);
     setSavedChats(demo.chats);
-    setActiveChatThreadId(null);
+    resetVcDraftSession();
     setTrendAnalysis(demo.trendAnalysis);
     setIsDemoMode(true);
     setCalendarConnected(false);
@@ -417,7 +497,7 @@ function WorkspaceApp() {
       setMedicines([]);
       setContacts([]);
       setSavedChats([]);
-      setActiveChatThreadId(null);
+      resetVcDraftSession();
       setTrendAnalysis(null);
     }
     setIsDemoMode(false);
@@ -701,8 +781,9 @@ function WorkspaceApp() {
 
   const handleSaveChatThread = async (thread: ChatThread) => {
     let persisted = thread;
+    const isExisting = savedChats.some((c) => c.id === thread.id);
     if (firebaseUser) {
-      persisted = await saveChatThreadToFirestore(firebaseUser.uid, thread);
+      persisted = await saveChatThreadToFirestore(firebaseUser.uid, thread, isExisting);
     } else if (serverUser) {
       persisted = await savePasswordChatThread({ ...thread, ownerId: serverUser.uid });
     }
@@ -714,6 +795,92 @@ function WorkspaceApp() {
     persistDemoIfActive({ chats: next });
   };
 
+  const handleSendVcBotMessage = async (rawPrompt: string) => {
+    const trimmed = rawPrompt.trim();
+    if (!trimmed || vcSending) return;
+
+    setVcChatError(null);
+    setVcSending(true);
+    setVcInputText('');
+
+    const activeSaved = activeChatThreadId
+      ? savedChats.find((c) => c.id === activeChatThreadId) ?? null
+      : null;
+
+    const currentHistory = activeSaved ? activeSaved.messages : vcDraftMessages;
+    const userMsg: ChatMessage = {
+      id: makeSafeId('msg'),
+      role: 'user',
+      text: trimmed,
+      createdAt: new Date().toISOString(),
+      language: /[\u0900-\u097F]/.test(trimmed) || vcLangPref === 'hi' ? 'hi' : 'en',
+    };
+
+    const optimisticMessages = [...currentHistory, userMsg];
+    if (!activeSaved) {
+      setVcDraftMessages(optimisticMessages);
+    }
+
+    try {
+      const healthContext = buildVcBotHealthContext({
+        profile,
+        prescriptions,
+        checkups,
+        medicines,
+      });
+
+      const effectivePref: BotLanguagePref =
+        vcLangPref !== 'auto' ? vcLangPref : appLanguage === 'hi' ? 'hi' : 'auto';
+
+      const res = await fetch('/api/vc-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: trimmed,
+          healthContext,
+          history: currentHistory.slice(-8),
+          preferredLanguage: effectivePref,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'VC Bot could not reply right now.');
+      }
+
+      const botMsg: ChatMessage = {
+        id: makeSafeId('msg'),
+        role: 'assistant',
+        text: String(data.reply || ''),
+        createdAt: new Date().toISOString(),
+        language: data.language === 'hi' ? 'hi' : 'en',
+      };
+
+      const completedMessages = [...optimisticMessages, botMsg];
+      const threadId = activeSaved ? activeSaved.id : vcDraftThreadId;
+      const threadTitle =
+        activeSaved?.title ||
+        (typeof data.suggestedTitle === 'string' && data.suggestedTitle.trim()
+          ? data.suggestedTitle.trim().slice(0, 90)
+          : trimmed.slice(0, 72));
+
+      const nextThread: ChatThread = {
+        id: threadId,
+        ownerId: currentUid,
+        title: threadTitle,
+        updatedAt: new Date().toISOString(),
+        messages: completedMessages,
+      };
+
+      await handleSaveChatThread(nextThread);
+      setActiveChatThreadId(threadId);
+      setVcDraftMessages([]);
+    } catch (err) {
+      setVcChatError(err instanceof Error ? err.message : 'Unable to get an answer right now.');
+    } finally {
+      setVcSending(false);
+    }
+  };
+
   const handleDeleteChatThread = async (threadId: string) => {
     if (firebaseUser) {
       await deleteChatThreadFromFirestore(firebaseUser.uid, threadId);
@@ -723,7 +890,7 @@ function WorkspaceApp() {
     const next = savedChats.filter((c) => c.id !== threadId);
     setSavedChats(next);
     if (activeChatThreadId === threadId) {
-      setActiveChatThreadId(null);
+      resetVcDraftSession();
     }
     persistDemoIfActive({ chats: next });
   };
@@ -733,11 +900,21 @@ function WorkspaceApp() {
     persistDemoIfActive({ trendAnalysis: result });
   };
 
+  const site = SITE_STRINGS[appLanguage];
+  const navItems: Array<{ id: AppTab; label: string; mobileLabel: string; icon: typeof Home }> = [
+    { id: 'home', label: site.nav.home, mobileLabel: site.nav.home, icon: Home },
+    { id: 'vcbo', label: site.nav.vcbot, mobileLabel: site.nav.vcbotMobile, icon: Bot },
+    { id: 'scanner', label: site.nav.explainer, mobileLabel: site.nav.explainerMobile, icon: Camera },
+    { id: 'trends', label: site.nav.trends, mobileLabel: site.nav.trends, icon: FileSpreadsheet },
+    { id: 'medicines', label: site.nav.medicines, mobileLabel: site.nav.medicinesMobile, icon: Pill },
+    { id: 'care', label: site.nav.care, mobileLabel: site.nav.careMobile, icon: PhoneCall },
+  ];
+
   if (!firebaseInitDone || !serverSessionInitDone) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="glass-panel rounded-3xl px-8 py-6 text-sm text-[#47605C]">
-          Opening your VelaCare space...
+        <div className="glass-panel rounded-3xl px-8 py-6 text-sm text-[#CBE7E3]">
+          {site.loadingSpace}
         </div>
       </div>
     );
@@ -746,6 +923,8 @@ function WorkspaceApp() {
   if (!isAuthenticated && !isDemoMode) {
     return (
       <AuthGate
+        appLanguage={appLanguage}
+        onChangeAppLanguage={setAppLanguage}
         onGoogleSignIn={handleGoogleSignIn}
         onPasswordAuth={handlePasswordAuth}
         onEnterDemo={handleEnterDemo}
@@ -758,8 +937,8 @@ function WorkspaceApp() {
   if (dataLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="glass-panel rounded-3xl p-8 text-center text-sm text-[#47605C]">
-          Loading your health reports, medicines, and chats...
+        <div className="glass-panel rounded-3xl p-8 text-center text-sm text-[#CBE7E3]">
+          {site.loadingWorkspace}
         </div>
       </div>
     );
@@ -768,6 +947,8 @@ function WorkspaceApp() {
   if (!profile.profileCompleted) {
     return (
       <CreateProfileGate
+        appLanguage={appLanguage}
+        onChangeAppLanguage={setAppLanguage}
         initialProfile={profile}
         isDemoMode={isDemoMode && !isAuthenticated}
         onCompleteProfile={handleCompleteOnboarding}
@@ -778,24 +959,24 @@ function WorkspaceApp() {
 
   return (
     <div className="min-h-screen flex flex-col pb-24 md:pb-10">
-      {/* 3-Zone Top Bar with iPhone-style Liquid Glass Tabs */}
-      <header className="sticky top-0 z-30 backdrop-blur-xl bg-white/55 border-b border-white/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 md:h-[72px] flex items-center justify-between gap-4">
-          {/* Zone 1: Single-line Brand Wordmark */}
+      {/* Dark iPhone-style Liquid Glass Top Bar */}
+      <header className="sticky top-0 z-30 backdrop-blur-xl bg-[#07191F]/80 border-b border-white/12">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 md:h-[72px] flex items-center justify-between gap-3">
+          {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('home')}
-            className="text-xl font-bold tracking-tight text-[#0C4F48] whitespace-nowrap shrink-0 font-display cursor-pointer"
+            className="text-xl font-bold tracking-tight text-[#5EEAD4] whitespace-nowrap shrink-0 font-display cursor-pointer"
           >
             VelaCare
           </button>
 
-          {/* Zone 2: iPhone Liquid Glass Floating Pill Strip */}
+          {/* Zone 2: Liquid Glass Floating Pill Strip */}
           <nav
             aria-label="Primary"
             className="hidden md:flex items-center gap-1 p-1.5 rounded-full liquid-glass-tabs"
           >
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
@@ -807,7 +988,7 @@ function WorkspaceApp() {
                   className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                     active
                       ? 'liquid-glass-tab-active'
-                      : 'text-[#47605C] hover:text-[#102421] hover:bg-white/55'
+                      : 'text-[#CBE7E3] hover:text-white hover:bg-white/10'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -817,42 +998,74 @@ function WorkspaceApp() {
             })}
           </nav>
 
-          {/* Zone 3: Single Profile & Preferences Action */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('preferences')}
-            aria-label="Open preferences and profile"
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
-              activeTab === 'preferences'
-                ? 'bg-[#0C4F48] text-white shadow-sm'
-                : 'liquid-glass-tabs text-[#102421] hover:bg-white/90'
-            }`}
-          >
-            <UserCircle2 className="w-4 h-4" />
-            <span className="max-w-[110px] truncate">{profile.preferredName || profile.firstName || 'My Profile'}</span>
-          </button>
+          {/* Zone 3: Language Toggle + Profile Button */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              role="group"
+              aria-label={site.langToggle.label}
+              className="liquid-glass-tabs inline-flex items-center p-1 rounded-full"
+            >
+              <Globe className="w-3.5 h-3.5 text-[#5EEAD4] ml-1.5 mr-1 hidden sm:block" />
+              <button
+                type="button"
+                data-testid="lang-en-btn"
+                onClick={() => setAppLanguage('en')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  appLanguage === 'en' ? 'liquid-glass-tab-active' : 'text-[#CBE7E3] hover:text-white'
+                }`}
+              >
+                {site.langToggle.en}
+              </button>
+              <button
+                type="button"
+                data-testid="lang-hi-btn"
+                onClick={() => setAppLanguage('hi')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  appLanguage === 'hi' ? 'liquid-glass-tab-active' : 'text-[#CBE7E3] hover:text-white'
+                }`}
+              >
+                {site.langToggle.hi}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('preferences')}
+              aria-label="Open preferences and profile"
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                activeTab === 'preferences'
+                  ? 'liquid-glass-tab-active'
+                  : 'liquid-glass-tabs text-[#F0FDFA] hover:bg-white/15'
+              }`}
+            >
+              <UserCircle2 className="w-4 h-4 text-[#5EEAD4]" />
+              <span className="max-w-[96px] truncate">
+                {profile.preferredName || profile.firstName || site.nav.profileFallback}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Content Container */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-7">
         {authError && (
-          <div role="alert" className="mb-5 p-4 rounded-2xl bg-[#FEF2F2]/95 border border-[#FECACA] text-xs text-[#B91C1C]">
+          <div role="alert" className="mb-5 p-4 rounded-2xl bg-[#4C0519]/80 border border-[#FB7185]/35 text-xs text-[#FECDD3]">
             {authError}
           </div>
         )}
 
         {workspaceNotice && (
-          <div className="mb-5 p-4 rounded-2xl glass-panel border border-[#BBF7D0] text-xs text-[#0C4F48] flex items-center justify-between gap-3">
+          <div className="mb-5 p-4 rounded-2xl glass-card-teal text-xs text-[#A7F3D0] flex items-center justify-between gap-3">
             <span className="inline-flex items-center gap-2">
-              <Info className="w-4 h-4 shrink-0 text-[#0F766E]" />
+              <Info className="w-4 h-4 shrink-0 text-[#5EEAD4]" />
               {workspaceNotice}
             </span>
             <button
               type="button"
               onClick={() => setWorkspaceNotice(null)}
               aria-label="Dismiss notice"
-              className="text-[#47605C] hover:text-[#102421] cursor-pointer"
+              className="text-[#CBE7E3] hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -861,6 +1074,7 @@ function WorkspaceApp() {
 
         {activeTab === 'home' && (
           <OverviewView
+            appLanguage={appLanguage}
             profile={profile}
             prescriptions={prescriptions}
             checkups={checkups}
@@ -872,32 +1086,46 @@ function WorkspaceApp() {
         )}
         {activeTab === 'vcbo' && (
           <VcBotView
-            uid={currentUid}
+            appLanguage={appLanguage}
             profile={profile}
             prescriptions={prescriptions}
             checkups={checkups}
             medicines={medicines}
             savedChats={savedChats}
             activeThreadId={activeChatThreadId}
-            onSelectThread={setActiveChatThreadId}
-            onSaveThread={handleSaveChatThread}
+            draftMessages={vcDraftMessages}
+            inputText={vcInputText}
+            sending={vcSending}
+            chatError={vcChatError}
+            languagePref={vcLangPref}
+            onChangeLanguagePref={setVcLangPref}
+            onChangeInputText={setVcInputText}
+            onSelectThread={(id) => {
+              setVcChatError(null);
+              setActiveChatThreadId(id);
+            }}
+            onStartNewChat={resetVcDraftSession}
+            onSendMessage={handleSendVcBotMessage}
             onDeleteThread={handleDeleteChatThread}
           />
         )}
         {activeTab === 'scanner' && (
           <PrescriptionScannerView
             uid={currentUid}
+            appLanguage={appLanguage}
             profile={profile}
             prescriptions={prescriptions}
             onSavePrescription={handleSavePrescription}
             onUpdateRefinement={handleUpdateRefinement}
             onDeletePrescription={handleDeletePrescription}
             onAddExtractedMedicines={handleAddExtractedMedicines}
+            onOpenVcBot={() => setActiveTab('vcbo')}
           />
         )}
         {activeTab === 'trends' && (
           <CheckupTrendsView
             uid={currentUid}
+            appLanguage={appLanguage}
             profile={profile}
             checkups={checkups}
             trendAnalysis={trendAnalysis}
@@ -909,6 +1137,7 @@ function WorkspaceApp() {
         {activeTab === 'medicines' && (
           <MedicinesView
             uid={currentUid}
+            appLanguage={appLanguage}
             medicines={medicines}
             isGoogleUser={isGoogleUser}
             calendarConnected={calendarConnected}
@@ -922,6 +1151,7 @@ function WorkspaceApp() {
         {activeTab === 'care' && (
           <CareTeamView
             uid={currentUid}
+            appLanguage={appLanguage}
             profile={profile}
             contacts={contacts}
             medicines={medicines}
@@ -932,6 +1162,8 @@ function WorkspaceApp() {
         )}
         {activeTab === 'preferences' && (
           <PreferencesView
+            appLanguage={appLanguage}
+            onChangeAppLanguage={setAppLanguage}
             profile={profile}
             isDemoMode={isDemoMode && !isAuthenticated}
             isPasswordAccount={isPasswordAccount}
@@ -945,12 +1177,12 @@ function WorkspaceApp() {
         )}
       </main>
 
-      {/* Mobile Liquid Glass Bottom Dock */}
+      {/* Mobile Dark Liquid Glass Bottom Dock */}
       <nav
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 liquid-glass-dock grid grid-cols-6 items-center px-1"
       >
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -960,7 +1192,7 @@ function WorkspaceApp() {
               onClick={() => setActiveTab(item.id)}
               aria-current={active ? 'page' : undefined}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-2xl mx-0.5 text-[10px] font-semibold cursor-pointer transition-all ${
-                active ? 'liquid-glass-tab-active' : 'text-[#47605C]'
+                active ? 'liquid-glass-tab-active' : 'text-[#CBE7E3]'
               }`}
             >
               <Icon className="w-4 h-4" />

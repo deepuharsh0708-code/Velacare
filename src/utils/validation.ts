@@ -7,7 +7,7 @@ import type {
   PrescriptionRecord,
   TimingSlot,
   UserProfile,
-} from '../types/health';
+} from '../types/health.ts';
 
 export const BLUEPRINT_LIMITS = {
   idMax: 128,
